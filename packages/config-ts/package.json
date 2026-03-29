@@ -1,0 +1,11 @@
+{
+  "name": "@dashboard-app/config-ts",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./base.json",
+  "files": [
+    "base.json",
+    "nextjs.json",
+    "react.json"
+  ]
+}
