@@ -45,19 +45,34 @@ async function getIdToken(): Promise<string> {
   return cachedToken!;
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = await getIdToken();
+function clearCachedToken() {
+  cachedToken = null;
+  tokenExpiry = 0;
+}
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Authorization: token,
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  let token = await getIdToken();
+
+  const makeRequest = async (authToken: string) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: authToken,
+    };
+
+    return fetch(`${API_ENDPOINT}${path}`, {
+      ...init,
+      headers: { ...headers, ...init?.headers },
+      cache: init?.cache ?? 'no-store',
+    });
   };
 
-  const res = await fetch(`${API_ENDPOINT}${path}`, {
-    ...init,
-    headers: { ...headers, ...init?.headers },
-    cache: init?.cache ?? 'no-store',
-  });
+  let res = await makeRequest(token);
+
+  if (res.status === 401) {
+    clearCachedToken();
+    token = await getIdToken();
+    res = await makeRequest(token);
+  }
 
   if (!res.ok) {
     const body = await res.text();

@@ -5,7 +5,7 @@ import {
   InvoicesTable,
   LatestInvoiceRaw,
   Revenue,
-} from './definitions';
+} from '@dashboard-app/types';
 import { formatCurrency } from './utils';
 import { apiFetch } from './api-client';
 
@@ -20,7 +20,9 @@ export async function fetchRevenue() {
 
 export async function fetchLatestInvoices() {
   try {
-    const data = await apiFetch<LatestInvoiceRaw[]>('/dashboard/latest-invoices');
+    const data = await apiFetch<LatestInvoiceRaw[]>(
+      '/dashboard/latest-invoices',
+    );
     return data.map((invoice) => ({
       ...invoice,
       amount: formatCurrency(invoice.amount),
@@ -52,7 +54,10 @@ export async function fetchCardData() {
   }
 }
 
-export async function fetchFilteredInvoices(query: string, currentPage: number) {
+export async function fetchFilteredInvoices(
+  query: string,
+  currentPage: number,
+) {
   try {
     return await apiFetch<InvoicesTable[]>(
       `/dashboard/filtered-invoices?query=${encodeURIComponent(query)}&page=${currentPage}`,
@@ -82,7 +87,10 @@ export async function fetchInvoiceById(id: string) {
       ...data,
       amount: data.amount / 100,
     };
-  } catch (error) {
+  } catch (error: any) {
+    if (error.message?.includes('404')) {
+      return null;
+    }
     console.error('API Error:', error);
     throw new Error('Failed to fetch invoice.');
   }
