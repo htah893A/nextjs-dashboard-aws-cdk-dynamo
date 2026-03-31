@@ -103,7 +103,7 @@ applications:
             - cd ../.. && pnpm --filter @dashboard-app/types build
         build:
           commands:
-            - pnpm next build
+            - cd ../.. && pnpm --filter @dashboard-app/web exec next build
       artifacts:
         baseDirectory: .next
         files:
