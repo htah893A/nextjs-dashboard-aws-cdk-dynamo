@@ -183,7 +183,7 @@ applications:
 | `AMPLIFY_MONOREPO_APP_ROOT` | `apps/web` — framework detection |
 | `_CUSTOM_IMAGE` | `amplify:al2023` — build image |
 | `API_ENDPOINT` | API Gateway URL |
-| `AWS_REGION` | AWS region |
+| `APP_AWS_REGION` | AWS region (cannot use `AWS_` prefix) |
 | `COGNITO_USER_POOL_ID` | Cognito pool ID |
 | `COGNITO_CLIENT_ID` | Cognito client ID |
 | `COGNITO_CLIENT_SECRET` | Cognito client secret |
@@ -201,37 +201,38 @@ applications:
 
 ---
 
-## Issue 8: Environment Variable Inconsistency - AWS_REGION
+## Issue 8: Environment Variable - AWS_REGION Restrictions
 
 **Error:**
-Lambda client initialization could fail if `AWS_REGION` environment variable is not set, even though `APP_AWS_REGION` was being provided by CDK.
+Lambda client initialization fails because `AWS_REGION` environment variable is not available.
 
 **Cause:**
-`AmplifyHostingStack.ts` was setting the environment variable as `APP_AWS_REGION`, but:
-- Documentation (`AMPLIFY_DEPLOYMENT.md`, `PROJECT_DOCUMENTATION.md`) referenced `AWS_REGION`
-- `lambda-client.ts` had a fallback: `process.env.APP_AWS_REGION || process.env.AWS_REGION`
-- Standard AWS SDK conventions use `AWS_REGION`
+AWS Amplify does not allow setting environment variables that start with the reserved prefix "AWS_". When attempting to set `AWS_REGION` via CDK or the Amplify Console, the service returns:
+```
+BadRequestException: Environment variables cannot start with the reserved prefix "AWS".
+```
 
 **Fix:**
-1. Changed `AmplifyHostingStack.ts` line 62 from:
+Use `APP_AWS_REGION` instead and maintain fallback logic in the Lambda client:
+
+1. `AmplifyHostingStack.ts` sets:
 ```typescript
 { name: 'APP_AWS_REGION', value: this.region },
 ```
-To:
+
+2. `lambda-client.ts` uses fallback:
 ```typescript
-{ name: 'AWS_REGION', value: this.region },
+const client = new LambdaClient({ 
+  region: process.env.APP_AWS_REGION || process.env.AWS_REGION 
+});
 ```
 
-2. Simplified `lambda-client.ts` from:
-```typescript
-const client = new LambdaClient({ region: process.env.APP_AWS_REGION || process.env.AWS_REGION });
-```
-To:
-```typescript
-const client = new LambdaClient({ region: process.env.AWS_REGION });
-```
+**Rationale:** 
+- Amplify build/runtime: Uses `APP_AWS_REGION` (explicitly set)
+- Local development: Uses `AWS_REGION` (from AWS CLI profile or .env.local)
+- The fallback ensures the code works in both environments
 
-**Rationale:** Consistency with AWS conventions and project documentation. Using standard `AWS_REGION` makes it easier for developers familiar with AWS tooling.
+**Alternative considered:** Relying on AWS SDK's default region resolution. Rejected because it's implicit and harder to debug when misconfigured.
 
 ---
 

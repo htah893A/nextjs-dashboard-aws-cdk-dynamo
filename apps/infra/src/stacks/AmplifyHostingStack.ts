@@ -59,7 +59,8 @@ export class AmplifyHostingStack extends cdk.Stack {
     const environmentVariables: amplify.CfnApp.EnvironmentVariableProperty[] = [
       // Plain values from other stacks
       { name: 'API_ENDPOINT', value: props.apiEndpoint },
-      { name: 'AWS_REGION', value: this.region },
+      // Use APP_AWS_REGION because AWS doesn't allow env vars starting with AWS_ prefix
+      { name: 'APP_AWS_REGION', value: this.region },
       { name: 'COGNITO_USER_POOL_ID', value: props.userPool.userPoolId },
       { name: 'COGNITO_CLIENT_ID', value: props.oauthClient.userPoolClientId },
 
