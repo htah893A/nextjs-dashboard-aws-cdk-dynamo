@@ -1,5 +1,6 @@
 import NextAuth from 'next-auth';
 import Cognito from 'next-auth/providers/cognito';
+import type { JWT } from 'next-auth/jwt';
 
 declare module 'next-auth' {
   interface Session {
@@ -8,7 +9,7 @@ declare module 'next-auth' {
   }
 }
 
-declare module '@auth/core/jwt' {
+declare module 'next-auth/jwt' {
   interface JWT {
     idToken?: string;
     refreshToken?: string;
