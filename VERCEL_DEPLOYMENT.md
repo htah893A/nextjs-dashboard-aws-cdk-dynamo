@@ -224,6 +224,24 @@ cd apps/infra
 npx cdk deploy DashboardApiStack
 ```
 
+## Troubleshooting: Cognito Hosted UI — “An error was encountered with the requested page.”
+
+That text is returned by **Amazon Cognito’s Hosted UI**, not Next.js. It usually means the **authorize** request was rejected (wrong `client_id`, `redirect_uri`, or scope), or the app client / domain is misconfigured.
+
+What we changed in code:
+
+- **`checks: ['state']`** on the Cognito provider so Auth.js does not rely on OIDC PKCE/nonce behaviour that Cognito’s discovery document does not advertise the same way as other providers.
+- **`COGNITO_DOMAIN_PREFIX`** (or `COGNITO_OAUTH_DOMAIN`) so **refresh-token** calls hit `https://{prefix}.auth.{region}.amazoncognito.com/oauth2/token` instead of `cognito-idp.../oauth2/token` (see [Token endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html)).
+
+Verify in Vercel (Production):
+
+1. **`COGNITO_CLIENT_ID` / `COGNITO_CLIENT_SECRET`** — the **OAuth** app client that has a **secret** (not the public web client).
+2. **`AUTH_URL`** — exact origin you use (e.g. `https://nextjs-dashboard-aws-cdk.vercel.app`), no trailing slash.
+3. **Cognito callback URL** — must include  
+   `{AUTH_URL}/api/auth/callback/cognito`  
+   (preview URLs need their own entries; Cognito has no wildcard.)
+4. **`COGNITO_DOMAIN_PREFIX`** — Cognito console → **App integration** → **Domain** → prefix only (e.g. `dashboard-app-541527326636`).
+
 ## Troubleshooting: “Error” on login page
 
 After a failed OAuth attempt, Auth.js sends you back to `/login?error=<code>`. The login page shows a short explanation for common codes.

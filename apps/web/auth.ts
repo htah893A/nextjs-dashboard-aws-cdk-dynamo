@@ -18,7 +18,7 @@ declare module 'next-auth/jwt' {
   }
 }
 
-/** Cognito issuer URL — safe when env is missing during `next build` (e.g. before Vercel env is applied). */
+/** OIDC issuer (discovery). Not the same host as the OAuth2 token endpoint for Cognito. */
 function getCognitoIssuer(): string {
   const poolId = process.env.COGNITO_USER_POOL_ID;
   if (!poolId?.includes('_')) {
@@ -30,10 +30,27 @@ function getCognitoIssuer(): string {
 
 const issuer = getCognitoIssuer();
 
+/**
+ * Cognito serves `/oauth2/token` on the **hosted UI domain**, not on `cognito-idp.*`.
+ * @see https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html
+ */
+function getCognitoOAuthTokenEndpoint(): string {
+  const explicit = process.env.COGNITO_OAUTH_DOMAIN?.replace(/\/$/, '');
+  if (explicit) {
+    return `${explicit}/oauth2/token`;
+  }
+  const prefix = process.env.COGNITO_DOMAIN_PREFIX;
+  const region = process.env.AWS_REGION ?? process.env.COGNITO_REGION ?? 'us-east-1';
+  if (prefix) {
+    return `https://${prefix}.auth.${region}.amazoncognito.com/oauth2/token`;
+  }
+  return `${issuer}/oauth2/token`;
+}
+
 async function refreshAccessToken(
   refreshToken: string,
 ): Promise<{ idToken: string; expiresAt: number; refreshToken: string }> {
-  const tokenEndpoint = `${issuer}/oauth2/token`;
+  const tokenEndpoint = getCognitoOAuthTokenEndpoint();
 
   const params = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -71,6 +88,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       clientId: process.env.COGNITO_CLIENT_ID!,
       clientSecret: process.env.COGNITO_CLIENT_SECRET!,
       issuer,
+      // Hosted UI is picky; use CSRF state only (no PKCE/nonce quirks with Cognito discovery).
+      checks: ['state'],
       // Cognito’s token endpoint accepts both; POST avoids some proxy/Basic-auth edge cases.
       client: {
         token_endpoint_auth_method: 'client_secret_post',
