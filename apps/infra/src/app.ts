@@ -10,6 +10,14 @@ import { getConfig } from './helpers/getConfig';
 
 const config = getConfig();
 
+function parseCommaSeparatedList(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 const app = new cdk.App();
 
 const env = {
@@ -32,6 +40,8 @@ const networkStack = new NetworkStack(app, 'DashboardNetworkStack', {
 const cognitoStack = new CognitoStack(app, 'DashboardCognitoStack', {
   env,
   description: 'User authentication for Dashboard Application',
+  additionalOAuthCallbackUrls: parseCommaSeparatedList(process.env.COGNITO_OAUTH_CALLBACK_URLS),
+  additionalOAuthLogoutUrls: parseCommaSeparatedList(process.env.COGNITO_OAUTH_LOGOUT_URLS),
 });
 
 const databaseStack = new DatabaseStack(app, 'DashboardDatabaseStack', {

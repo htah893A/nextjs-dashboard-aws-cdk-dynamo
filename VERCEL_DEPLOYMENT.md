@@ -165,24 +165,41 @@ LAMBDA_GET_INVOICE_BY_ID=DashboardApiStack-InvoiceService...
 openssl rand -base64 32
 ```
 
-## Step 6: Update Cognito Callback URLs
+## Step 6: Update Cognito callback URLs (required for login)
 
-Your Vercel deployment needs to be added to Cognito's allowed callback URLs:
+The CDK stack registers the **OAuth app client** with `localhost` only. Until you add your **exact** Vercel URL here, Cognito rejects the redirect after sign-in (`redirect_mismatch` / login loop).
+
+**Also set `AUTH_URL` in Vercel** to the same origin as the site users open (e.g. `https://your-app.vercel.app`), or NextAuth can build the wrong OAuth URLs.
+
+### Option A — Quick fix (AWS CLI, no CDK redeploy)
+
+Replace `YOUR_VERCEL_URL` with your real deployment URL (no trailing slash):
 
 ```bash
-# Get your Vercel URL (e.g., https://your-app.vercel.app)
 VERCEL_URL="https://your-app.vercel.app"
 
-# Update Cognito callback URLs
 aws cognito-idp update-user-pool-client \
-  --user-pool-id <YOUR_USER_POOL_ID> \
-  --client-id <YOUR_CLIENT_ID> \
-  --callback-urls "http://localhost:3000/api/auth/callback/cognito" "$VERCEL_URL/api/auth/callback/cognito" \
-  --logout-urls "http://localhost:3000" "$VERCEL_URL" \
+  --user-pool-id "$COGNITO_USER_POOL_ID" \
+  --client-id "$COGNITO_CLIENT_ID" \
+  --callback-urls "http://localhost:3000/api/auth/callback/cognito" "${VERCEL_URL}/api/auth/callback/cognito" \
+  --logout-urls "http://localhost:3000" "${VERCEL_URL}" \
   --allowed-o-auth-flows "code" \
   --allowed-o-auth-scopes "openid" "email" "profile" \
   --allowed-o-auth-flows-user-pool-client
 ```
+
+Use the **same** `COGNITO_CLIENT_ID` / secret as in Vercel (the OAuth client with a secret — `DashboardApp-OAuthClient`).
+
+### Option B — CDK (repeatable)
+
+Before `cdk deploy DashboardCognitoStack`, set:
+
+```bash
+export COGNITO_OAUTH_CALLBACK_URLS="https://your-app.vercel.app/api/auth/callback/cognito"
+export COGNITO_OAUTH_LOGOUT_URLS="https://your-app.vercel.app"
+```
+
+Preview deployments use a **different** hostname each time; Cognito does **not** allow wildcards. Either add each preview URL manually, or rely on **Production** only for OAuth tests.
 
 ## Step 7: Update API Gateway CORS
 

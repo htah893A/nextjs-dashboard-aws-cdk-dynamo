@@ -63,6 +63,8 @@ async function refreshAccessToken(
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
+  // Required on Vercel so NextAuth trusts the Host / forwarded URL for OAuth redirects.
+  trustHost: true,
   providers: [
     Cognito({
       clientId: process.env.COGNITO_CLIENT_ID!,

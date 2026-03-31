@@ -5,6 +5,18 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { SSM_PARAM_PREFIX } from '../utils/constants';
 
+export interface CognitoStackProps extends cdk.StackProps {
+  /**
+   * Extra allowed OAuth redirect URLs (e.g. Vercel). Must include the full path
+   * `https://<host>/api/auth/callback/cognito`. Set via env `COGNITO_OAUTH_CALLBACK_URLS` (comma-separated).
+   */
+  additionalOAuthCallbackUrls?: string[];
+  /**
+   * Extra sign-out redirect URLs (e.g. `https://<host>/`). Comma-separated env: `COGNITO_OAUTH_LOGOUT_URLS`.
+   */
+  additionalOAuthLogoutUrls?: string[];
+}
+
 export class CognitoStack extends cdk.Stack {
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
@@ -13,7 +25,7 @@ export class CognitoStack extends cdk.Stack {
   public readonly authenticatedRole: iam.Role;
   public readonly unauthenticatedRole: iam.Role;
 
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(scope: Construct, id: string, props?: CognitoStackProps) {
     super(scope, id, props);
 
     const paramPrefix = SSM_PARAM_PREFIX;
@@ -62,6 +74,12 @@ export class CognitoStack extends cdk.Stack {
       },
     });
 
+    const callbackUrls = [
+      'http://localhost:3000/api/auth/callback/cognito',
+      ...(props?.additionalOAuthCallbackUrls ?? []),
+    ];
+    const logoutUrls = ['http://localhost:3000', ...(props?.additionalOAuthLogoutUrls ?? [])];
+
     this.oauthClient = new cognito.UserPoolClient(this, 'OAuthClient', {
       userPool: this.userPool,
       userPoolClientName: 'DashboardApp-OAuthClient',
@@ -73,8 +91,8 @@ export class CognitoStack extends cdk.Stack {
           cognito.OAuthScope.EMAIL,
           cognito.OAuthScope.PROFILE,
         ],
-        callbackUrls: ['http://localhost:3000/api/auth/callback/cognito'],
-        logoutUrls: ['http://localhost:3000'],
+        callbackUrls,
+        logoutUrls,
       },
       supportedIdentityProviders: [
         cognito.UserPoolClientIdentityProvider.COGNITO,
