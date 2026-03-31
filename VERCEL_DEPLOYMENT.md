@@ -224,6 +224,25 @@ cd apps/infra
 npx cdk deploy DashboardApiStack
 ```
 
+## Troubleshooting: “Error” on login page
+
+After a failed OAuth attempt, Auth.js sends you back to `/login?error=<code>`. The login page shows a short explanation for common codes.
+
+| Code | Typical cause |
+|------|----------------|
+| `OAuthCallback` | Cognito callback URL doesn’t match the site you’re on, wrong client id/secret, or token exchange failed. Try `client_secret_post` (already set in `auth.ts`). |
+| `Configuration` | Missing or invalid `AUTH_SECRET` / `AUTH_URL` in Vercel. |
+| `AccessDenied` | User cancelled or Cognito blocked the sign-in. |
+
+Checklist:
+
+1. **`AUTH_URL`** in Vercel = exact origin you use in the browser (e.g. `https://nextjs-dashboard-aws-cdk.vercel.app`), no trailing slash.
+2. **`AUTH_SECRET`** set in Vercel (Production) — same as local or a new `openssl rand -base64 32`.
+3. **Cognito app client** (the one *with* a secret) lists **this** callback:  
+   `https://<same-host>/api/auth/callback/cognito`  
+   Preview URLs (`*.vercel.app` random subdomains) must each be added in Cognito; production URL alone is not enough for previews.
+4. **`COGNITO_*` env vars** in Vercel match the OAuth client you configured in AWS.
+
 ## Step 8: Verify Deployment
 
 1. Visit your Vercel URL

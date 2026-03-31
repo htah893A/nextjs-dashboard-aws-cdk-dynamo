@@ -65,15 +65,21 @@ async function refreshAccessToken(
 export const { handlers, signIn, signOut, auth } = NextAuth({
   // Required on Vercel so NextAuth trusts the Host / forwarded URL for OAuth redirects.
   trustHost: true,
+  secret: process.env.AUTH_SECRET,
   providers: [
     Cognito({
       clientId: process.env.COGNITO_CLIENT_ID!,
       clientSecret: process.env.COGNITO_CLIENT_SECRET!,
       issuer,
+      // Cognito’s token endpoint accepts both; POST avoids some proxy/Basic-auth edge cases.
+      client: {
+        token_endpoint_auth_method: 'client_secret_post',
+      },
     }),
   ],
   pages: {
     signIn: '/login',
+    error: '/login',
   },
   callbacks: {
     async jwt({ token, account }) {
