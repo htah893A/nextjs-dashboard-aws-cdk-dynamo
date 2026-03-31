@@ -80,6 +80,23 @@ aws lambda list-functions \
 npm i -g vercel
 ```
 
+### Deploy from this repository (CLI)
+
+Use this when you want to deploy from your machine or CI (same flow as we use in development):
+
+1. **Log in once:** `vercel login`
+2. **First time only:** from the repo root, run `vercel` and link the project (or rely on committed `.vercel/project.json` if your team shares it).
+3. **Preview deploy:**  
+   `pnpm deploy:vercel`  
+   or `./scripts/deploy-vercel.sh`
+4. **Production:**  
+   `pnpm deploy:vercel:prod`  
+   or `./scripts/deploy-vercel.sh prod`
+
+The repo includes **`.vercelignore`** so local `node_modules`, **`.next`**, and CDK outputs are not uploaded (Vercel’s CLI limit is ~100 MB; without this, uploads can exceed the limit).
+
+**Environment variables** must still be set in the Vercel project (Settings → Environment Variables), or imports like `.env.vercel` — the CLI does not send your local `.env` files to Vercel unless you configure them in the dashboard.
+
 ## Step 4: Deploy to Vercel
 
 ### Option A: Deploy via CLI (Recommended for First Time)

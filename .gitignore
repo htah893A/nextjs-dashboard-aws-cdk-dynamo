@@ -63,8 +63,9 @@ ENV/
 # Temporary files
 .pnpm-store/
 
-# Vercel
-.vercel
+# Vercel — keep project link for team; do not commit tokens
+.vercel/*
+!.vercel/project.json
 
 # Environment files
 .env.vercel

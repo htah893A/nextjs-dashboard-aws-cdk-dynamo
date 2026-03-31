@@ -18,8 +18,17 @@ declare module 'next-auth/jwt' {
   }
 }
 
-const cognitoRegion = process.env.COGNITO_USER_POOL_ID!.split('_')[0];
-const issuer = `https://cognito-idp.${cognitoRegion}.amazonaws.com/${process.env.COGNITO_USER_POOL_ID}`;
+/** Cognito issuer URL — safe when env is missing during `next build` (e.g. before Vercel env is applied). */
+function getCognitoIssuer(): string {
+  const poolId = process.env.COGNITO_USER_POOL_ID;
+  if (!poolId?.includes('_')) {
+    return 'https://cognito-idp.us-east-1.amazonaws.com/placeholder-pool-id';
+  }
+  const region = poolId.split('_')[0]!;
+  return `https://cognito-idp.${region}.amazonaws.com/${poolId}`;
+}
+
+const issuer = getCognitoIssuer();
 
 async function refreshAccessToken(
   refreshToken: string,

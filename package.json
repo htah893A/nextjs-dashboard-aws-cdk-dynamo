@@ -23,6 +23,8 @@
     "web:dev": "pnpm --filter @dashboard-app/web dev",
     "web:build": "pnpm --filter @dashboard-app/web build",
     "deploy": "./scripts/deploy.sh",
+    "deploy:vercel": "vercel",
+    "deploy:vercel:prod": "vercel --prod",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {
