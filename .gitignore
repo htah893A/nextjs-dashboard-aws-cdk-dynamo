@@ -65,3 +65,6 @@ ENV/
 
 # Vercel
 .vercel
+
+# Environment files
+.env.vercel
