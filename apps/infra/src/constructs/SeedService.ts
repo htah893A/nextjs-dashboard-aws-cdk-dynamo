@@ -8,6 +8,7 @@ import { createNodeJsLambda } from '../helpers';
 
 export interface SeedServiceProps {
   cluster: rds.DatabaseCluster;
+  proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   vpc: ec2.IVpc;
   commonLayer?: lambda.ILayerVersion;
@@ -38,6 +39,7 @@ export class SeedService extends Construct {
       ],
       environment: {
         DB_SECRET_ARN: cluster.secret.secretArn,
+        DB_HOST: props.proxyEndpoint,
       },
       timeout: 60,
       layers: commonLayer ? [commonLayer] : undefined,

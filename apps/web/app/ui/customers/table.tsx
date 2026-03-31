@@ -4,7 +4,7 @@ import Search from '@/app/ui/search';
 import {
   CustomersTableType,
   FormattedCustomersTable,
-} from '@/app/lib/definitions';
+} from '@dashboard-app/types';
 
 export default async function CustomersTable({
   customers,

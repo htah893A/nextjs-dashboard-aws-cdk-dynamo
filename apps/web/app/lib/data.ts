@@ -7,40 +7,50 @@ import {
   Revenue,
 } from '@dashboard-app/types';
 import { formatCurrency } from './utils';
-import { apiFetch } from './api-client';
+import { lambdaInvoke } from './lambda-client';
+
+// Lambda function names — set via env vars from CDK outputs
+const FN = {
+  revenue: process.env.LAMBDA_GET_REVENUE!,
+  latestInvoices: process.env.LAMBDA_GET_LATEST_INVOICES!,
+  cardData: process.env.LAMBDA_GET_CARD_DATA!,
+  filteredInvoices: process.env.LAMBDA_GET_FILTERED_INVOICES!,
+  invoicesPages: process.env.LAMBDA_GET_INVOICES_PAGES!,
+  invoiceById: process.env.LAMBDA_GET_INVOICE_BY_ID!,
+  customers: process.env.LAMBDA_GET_CUSTOMERS!,
+  filteredCustomers: process.env.LAMBDA_GET_FILTERED_CUSTOMERS!,
+};
 
 export async function fetchRevenue() {
   try {
-    return await apiFetch<Revenue[]>('/revenue');
+    return await lambdaInvoke<Revenue[]>(FN.revenue);
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch revenue data.');
   }
 }
 
 export async function fetchLatestInvoices() {
   try {
-    const data = await apiFetch<LatestInvoiceRaw[]>(
-      '/dashboard/latest-invoices',
-    );
+    const data = await lambdaInvoke<LatestInvoiceRaw[]>(FN.latestInvoices);
     return data.map((invoice) => ({
       ...invoice,
       amount: formatCurrency(invoice.amount),
     }));
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch the latest invoices.');
   }
 }
 
 export async function fetchCardData() {
   try {
-    const data = await apiFetch<{
+    const data = await lambdaInvoke<{
       numberOfCustomers: number;
       numberOfInvoices: number;
       totalPaidInvoices: number;
       totalPendingInvoices: number;
-    }>('/dashboard/card-data');
+    }>(FN.cardData);
 
     return {
       numberOfCustomers: data.numberOfCustomers,
@@ -49,7 +59,7 @@ export async function fetchCardData() {
       totalPendingInvoices: formatCurrency(data.totalPendingInvoices),
     };
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch card data.');
   }
 }
@@ -59,30 +69,35 @@ export async function fetchFilteredInvoices(
   currentPage: number,
 ) {
   try {
-    return await apiFetch<InvoicesTable[]>(
-      `/dashboard/filtered-invoices?query=${encodeURIComponent(query)}&page=${currentPage}`,
-    );
+    return await lambdaInvoke<InvoicesTable[]>(FN.filteredInvoices, {
+      queryStringParameters: {
+        query,
+        page: String(currentPage),
+      },
+    });
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch invoices.');
   }
 }
 
 export async function fetchInvoicesPages(query: string) {
   try {
-    const data = await apiFetch<{ totalPages: number }>(
-      `/dashboard/invoices-pages?query=${encodeURIComponent(query)}`,
-    );
+    const data = await lambdaInvoke<{ totalPages: number }>(FN.invoicesPages, {
+      queryStringParameters: { query },
+    });
     return data.totalPages;
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch total number of invoices.');
   }
 }
 
 export async function fetchInvoiceById(id: string) {
   try {
-    const data = await apiFetch<InvoiceForm>(`/invoices/${id}`);
+    const data = await lambdaInvoke<InvoiceForm>(FN.invoiceById, {
+      pathParameters: { id },
+    });
     return {
       ...data,
       amount: data.amount / 100,
@@ -91,24 +106,25 @@ export async function fetchInvoiceById(id: string) {
     if (error.message?.includes('404')) {
       return null;
     }
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch invoice.');
   }
 }
 
 export async function fetchCustomers() {
   try {
-    return await apiFetch<CustomerField[]>('/customers');
+    return await lambdaInvoke<CustomerField[]>(FN.customers);
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch all customers.');
   }
 }
 
 export async function fetchFilteredCustomers(query: string) {
   try {
-    const data = await apiFetch<CustomersTableType[]>(
-      `/dashboard/filtered-customers?query=${encodeURIComponent(query)}`,
+    const data = await lambdaInvoke<CustomersTableType[]>(
+      FN.filteredCustomers,
+      { queryStringParameters: { query } },
     );
     return data.map((customer) => ({
       ...customer,
@@ -116,7 +132,7 @@ export async function fetchFilteredCustomers(query: string) {
       total_paid: formatCurrency(customer.total_paid),
     }));
   } catch (error) {
-    console.error('API Error:', error);
+    console.error('Lambda Error:', error);
     throw new Error('Failed to fetch customer table.');
   }
 }

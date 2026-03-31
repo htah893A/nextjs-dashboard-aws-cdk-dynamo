@@ -61,14 +61,16 @@ export async function initializePool(config: DatabaseConfig): Promise<Pool> {
 
   if (config.secretArn) {
     const credentials = await getSecretCredentials(config.secretArn);
+    // DB_HOST overrides the secret's host — used to route through RDS Proxy
+    const host = process.env.DB_HOST || credentials.host;
     poolConfig = {
-      host: credentials.host,
+      host,
       port: credentials.port,
       database: credentials.dbname,
       user: credentials.username,
       password: credentials.password,
-      max: 5,
-      idleTimeoutMillis: 30000,
+      max: 1,
+      idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 10000,
       ssl: {
         rejectUnauthorized: false,
@@ -76,13 +78,13 @@ export async function initializePool(config: DatabaseConfig): Promise<Pool> {
     };
   } else {
     poolConfig = {
-      host: config.host,
+      host: process.env.DB_HOST || config.host,
       port: config.port || 5432,
       database: config.database || 'postgres',
       user: config.user,
       password: config.password,
-      max: 5,
-      idleTimeoutMillis: 30000,
+      max: 1,
+      idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 10000,
       ssl: process.env.NODE_ENV === 'production' ? {
         rejectUnauthorized: true,

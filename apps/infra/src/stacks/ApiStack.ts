@@ -24,6 +24,7 @@ export interface ApiStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   userPool: cognito.UserPool;
   cluster: rds.DatabaseCluster;
+  proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   commonLayer: lambda.ILayerVersion;
   corsOrigins?: string[];
@@ -32,6 +33,8 @@ export interface ApiStackProps extends cdk.StackProps {
 
 export class ApiStack extends cdk.Stack {
   public readonly restApiService: RestApiService;
+  public readonly readLambdaArns: string[];
+  public readonly lambdaFunctionNames: Record<string, string>;
 
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
@@ -92,19 +95,21 @@ export class ApiStack extends cdk.Stack {
     const serviceProps = {
       restApi: this.restApiService,
       cluster: props.cluster,
+      proxyEndpoint: props.proxyEndpoint,
       securityGroup: props.securityGroup,
       vpc: props.vpc,
       commonLayer: props.commonLayer,
     };
 
     new UserService(this, 'UserService', serviceProps);
-    new CustomerService(this, 'CustomerService', serviceProps);
-    new InvoiceService(this, 'InvoiceService', serviceProps);
-    new RevenueService(this, 'RevenueService', serviceProps);
-    new DashboardService(this, 'DashboardService', serviceProps);
+    const customerService = new CustomerService(this, 'CustomerService', serviceProps);
+    const invoiceService = new InvoiceService(this, 'InvoiceService', serviceProps);
+    const revenueService = new RevenueService(this, 'RevenueService', serviceProps);
+    const dashboardService = new DashboardService(this, 'DashboardService', serviceProps);
 
     new SeedService(this, 'SeedService', {
       cluster: props.cluster,
+      proxyEndpoint: props.proxyEndpoint,
       securityGroup: props.securityGroup,
       vpc: props.vpc,
       commonLayer: props.commonLayer,
@@ -134,6 +139,39 @@ export class ApiStack extends cdk.Stack {
       description: 'API Gateway endpoint URL',
       exportName: `${this.stackName}-ApiEndpoint`,
     });
+
+    // Export Lambda function names for direct invocation from Next.js Server Components
+    this.lambdaFunctionNames = {
+      GET_REVENUE: revenueService.lambdaFunctions[0].functionName,
+      GET_LATEST_INVOICES: dashboardService.lambdaFunctions[0].functionName,
+      GET_CARD_DATA: dashboardService.lambdaFunctions[1].functionName,
+      GET_FILTERED_INVOICES: dashboardService.lambdaFunctions[2].functionName,
+      GET_INVOICES_PAGES: dashboardService.lambdaFunctions[3].functionName,
+      GET_INVOICE_BY_ID: invoiceService.lambdaFunctions[2].functionName,
+      GET_CUSTOMERS: customerService.lambdaFunctions[0].functionName,
+      GET_FILTERED_CUSTOMERS: dashboardService.lambdaFunctions[4].functionName,
+    };
+
+    // Collect read Lambda ARNs for direct invocation IAM grants
+    this.readLambdaArns = [
+      ...revenueService.lambdaFunctions.map(fn => fn.functionArn),
+      ...dashboardService.lambdaFunctions.map(fn => fn.functionArn),
+      ...customerService.lambdaFunctions.map(fn => fn.functionArn),
+      invoiceService.lambdaFunctions[2].functionArn, // GetInvoiceById
+    ];
+
+    for (const [key, value] of Object.entries(this.lambdaFunctionNames)) {
+      new ssm.StringParameter(this, `Lambda${key}Parameter`, {
+        parameterName: `${paramPrefix}/Lambda/${key}`,
+        description: `Lambda function name for ${key}`,
+        stringValue: value,
+      });
+
+      new cdk.CfnOutput(this, `Lambda${key}FunctionName`, {
+        value,
+        description: `Lambda function name for ${key}`,
+      });
+    }
 
     cdk.Tags.of(this).add('Project', 'DashboardApp');
     cdk.Tags.of(this).add('Component', 'API');

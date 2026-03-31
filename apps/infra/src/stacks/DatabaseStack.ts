@@ -9,12 +9,14 @@ import { SSM_PARAM_PREFIX } from '../utils/constants';
 export interface DatabaseStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   securityGroup: ec2.ISecurityGroup;
+  lambdaSecurityGroup: ec2.ISecurityGroup;
   dbName?: string;
   dbUsername?: string;
 }
 
 export class DatabaseStack extends cdk.Stack {
   public readonly cluster: rds.DatabaseCluster;
+  public readonly proxy: rds.DatabaseProxy;
   public readonly secret: secretsmanager.ISecret;
 
   constructor(scope: Construct, id: string, props: DatabaseStackProps) {
@@ -73,16 +75,37 @@ export class DatabaseStack extends cdk.Stack {
 
     this.secret = this.cluster.secret;
 
+    // RDS Proxy — pools connections across all Lambda instances
+    this.proxy = new rds.DatabaseProxy(this, 'RdsProxy', {
+      proxyTarget: rds.ProxyTarget.fromCluster(this.cluster),
+      secrets: [this.secret],
+      vpc: props.vpc,
+      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [props.securityGroup],
+      dbProxyName: 'dashboard-proxy',
+      requireTLS: true,
+      idleClientTimeout: cdk.Duration.minutes(5),
+      maxConnectionsPercent: 90,
+      maxIdleConnectionsPercent: 10,
+    });
+
+    // Allow Lambda SG to connect to the proxy
+    this.proxy.connections.allowFrom(
+      props.lambdaSecurityGroup,
+      ec2.Port.tcp(5432),
+      'Allow Lambda to connect via RDS Proxy',
+    );
+
     new ssm.StringParameter(this, 'ClusterEndpointParameter', {
       parameterName: `${paramPrefix}/ClusterEndpoint`,
       description: 'Aurora Cluster Endpoint',
       stringValue: this.cluster.clusterEndpoint.hostname,
     });
 
-    new ssm.StringParameter(this, 'ClusterReadEndpointParameter', {
-      parameterName: `${paramPrefix}/ClusterReadEndpoint`,
-      description: 'Aurora Cluster Read Endpoint',
-      stringValue: this.cluster.clusterReadEndpoint.hostname,
+    new ssm.StringParameter(this, 'ProxyEndpointParameter', {
+      parameterName: `${paramPrefix}/ProxyEndpoint`,
+      description: 'RDS Proxy Endpoint',
+      stringValue: this.proxy.endpoint,
     });
 
     new ssm.StringParameter(this, 'SecretArnParameter', {
@@ -99,14 +122,14 @@ export class DatabaseStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'ClusterEndpoint', {
       value: this.cluster.clusterEndpoint.hostname,
-      description: 'Aurora Cluster Endpoint',
+      description: 'Aurora Cluster Endpoint (direct — use proxy instead)',
       exportName: `${this.stackName}-ClusterEndpoint`,
     });
 
-    new cdk.CfnOutput(this, 'ClusterReadEndpoint', {
-      value: this.cluster.clusterReadEndpoint.hostname,
-      description: 'Aurora Cluster Read Endpoint',
-      exportName: `${this.stackName}-ClusterReadEndpoint`,
+    new cdk.CfnOutput(this, 'ProxyEndpoint', {
+      value: this.proxy.endpoint,
+      description: 'RDS Proxy Endpoint (use this for Lambda connections)',
+      exportName: `${this.stackName}-ProxyEndpoint`,
     });
 
     new cdk.CfnOutput(this, 'SecretArn', {

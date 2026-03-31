@@ -72,7 +72,7 @@ export const setupServiceRoutes = (
   props: IServiceProps,
   routes: IRouteMapping[],
 ): lambdaNodeJs.NodejsFunction[] => {
-  const { restApi, cluster, securityGroup, vpc, commonLayer } = props;
+  const { restApi, cluster, securityGroup, vpc, commonLayer, proxyEndpoint } = props;
 
   if (!cluster.secret) {
     throw new Error('Database cluster does not have a secret');
@@ -80,6 +80,7 @@ export const setupServiceRoutes = (
 
   const environment = {
     DB_SECRET_ARN: cluster.secret.secretArn,
+    DB_HOST: proxyEndpoint,
     ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || 'http://localhost:3000',
     NODE_ENV: process.env.NODE_ENV || 'production',
   };

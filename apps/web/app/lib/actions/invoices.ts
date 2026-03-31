@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { apiFetch } from './api-client';
+import { apiFetch } from '../api-client';
 
 const FormSchema = z.object({
   id: z.string(),

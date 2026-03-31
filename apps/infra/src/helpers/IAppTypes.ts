@@ -20,6 +20,7 @@ export type IAppConfig = {
 export interface IServiceProps extends cdk.StackProps {
   restApi: RestApiService;
   cluster: rds.DatabaseCluster;
+  proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   vpc: ec2.IVpc;
   commonLayer?: lambda.ILayerVersion;

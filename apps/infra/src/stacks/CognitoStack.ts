@@ -8,6 +8,7 @@ import { SSM_PARAM_PREFIX } from '../utils/constants';
 export class CognitoStack extends cdk.Stack {
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
+  public readonly oauthClient: cognito.UserPoolClient;
   public readonly identityPool: cognito.CfnIdentityPool;
   public readonly authenticatedRole: iam.Role;
   public readonly unauthenticatedRole: iam.Role;
@@ -52,6 +53,32 @@ export class CognitoStack extends cdk.Stack {
         userSrp: true,
       },
       generateSecret: false,
+      preventUserExistenceErrors: true,
+    });
+
+    const cognitoDomain = this.userPool.addDomain('CognitoDomain', {
+      cognitoDomain: {
+        domainPrefix: `dashboard-app-${cdk.Stack.of(this).account}`,
+      },
+    });
+
+    this.oauthClient = new cognito.UserPoolClient(this, 'OAuthClient', {
+      userPool: this.userPool,
+      userPoolClientName: 'DashboardApp-OAuthClient',
+      generateSecret: true,
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [
+          cognito.OAuthScope.OPENID,
+          cognito.OAuthScope.EMAIL,
+          cognito.OAuthScope.PROFILE,
+        ],
+        callbackUrls: ['http://localhost:3000/api/auth/callback/cognito'],
+        logoutUrls: ['http://localhost:3000'],
+      },
+      supportedIdentityProviders: [
+        cognito.UserPoolClientIdentityProvider.COGNITO,
+      ],
       preventUserExistenceErrors: true,
     });
 
@@ -134,6 +161,18 @@ export class CognitoStack extends cdk.Stack {
       value: this.userPoolClient.userPoolClientId,
       description: 'Cognito User Pool Client ID',
       exportName: `${this.stackName}-UserPoolClientId`,
+    });
+
+    new cdk.CfnOutput(this, 'OAuthClientId', {
+      value: this.oauthClient.userPoolClientId,
+      description: 'Cognito OAuth Client ID (for NextAuth)',
+      exportName: `${this.stackName}-OAuthClientId`,
+    });
+
+    new cdk.CfnOutput(this, 'CognitoDomain', {
+      value: cognitoDomain.domainName,
+      description: 'Cognito Domain Prefix',
+      exportName: `${this.stackName}-CognitoDomain`,
     });
 
     new cdk.CfnOutput(this, 'IdentityPoolId', {

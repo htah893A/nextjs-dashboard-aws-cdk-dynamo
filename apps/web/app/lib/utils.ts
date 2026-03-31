@@ -1,4 +1,4 @@
-import { Revenue } from './definitions';
+import { Revenue } from '@dashboard-app/types';
 
 export const formatCurrency = (amount: number) => {
   return (amount / 100).toLocaleString('en-US', {
