@@ -531,8 +531,6 @@ COGNITO_CLIENT_ID=<OAuth client ID from CDK output>
 # API
 API_ENDPOINT=<API Gateway URL from CDK output>
 AWS_REGION=<your-region>
-
-# Lambda function names for direct invocation (from CDK outputs)
 LAMBDA_GET_REVENUE=<from CDK output>
 LAMBDA_GET_LATEST_INVOICES=<from CDK output>
 LAMBDA_GET_CARD_DATA=<from CDK output>
