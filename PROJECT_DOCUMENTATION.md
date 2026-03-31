@@ -15,6 +15,7 @@ A full-stack dashboard application built as a Turborepo monorepo that pairs a Ne
 7. [Data Flow](#data-flow)
 8. [Shared Packages](#shared-packages)
 9. [Development & Deployment](#development--deployment)
+10. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -177,12 +178,13 @@ The CDK app (`apps/infra/src/app.ts`) deploys **6 stacks** with explicit depende
 ```
 SharedResourcesStack ──┐
                        ├──► DatabaseStack ──┐
-NetworkStack ──────────┘                    │
-                                            ├──► ApiStack ──┐
-CognitoStack ──────────────────────────────┘               │
+NetworkStack ──────────┤                    ├──► ApiStack ──┐
+                       └────────────────────┘               │
                                                             ├──► AmplifyHostingStack
 CognitoStack ──────────────────────────────────────────────┘
 ```
+
+All arrows are one-directional. No stack depends on a stack that depends on it. This is enforced by passing only primitive values (strings, ARNs) between stacks rather than CDK construct objects — see [Cross-Stack Dependency Design](#cross-stack-dependency-design) for details.
 
 ### 1. SharedResourcesStack
 - **Lambda Layer** — bundles common Node.js dependencies shared across all Lambdas
@@ -191,7 +193,9 @@ CognitoStack ──────────────────────�
 
 ### 2. NetworkStack
 - **VPC** with 3 subnet tiers: Public, Private (with NAT), and Isolated
-- **Security Groups**: separate groups for API, Lambda, and Database with least-privilege rules (Lambda → Aurora on port 5432 only)
+- **Security Groups**: separate groups for API, Lambda, and Database
+  - The database SG is retained in this stack for backward compatibility but is no longer consumed by `DatabaseStack` — `DatabaseStack` creates its own SG internally to avoid cross-stack cyclic dependencies
+  - The lambda SG is passed to both `DatabaseStack` (for DB ingress rules) and `ApiStack` (for Lambda functions)
 - **VPC Flow Logs** to CloudWatch
 - **CloudWatch Log Group** shared by API Gateway
 
@@ -207,9 +211,14 @@ CognitoStack ──────────────────────�
 - Auto-scaling: 0.5–4 ACU
 - Encrypted storage, 7-day backup retention, deletion protection
 - Credentials auto-generated and stored in **Secrets Manager**
-- **RDS Proxy** — sits between Lambda and Aurora, pooling connections across all concurrent Lambda instances. At 0.5 ACU Aurora supports ~90 connections; without the proxy, a burst of 50 Lambda invocations each opening a `pg` pool would exhaust them. The proxy is configured with TLS required, 90% max connections, and 5-minute idle timeout. Lambda functions receive the proxy endpoint via `DB_HOST` env var, and `database.ts` uses it to override the host from the Secrets Manager secret.
+- **Database Security Group** — created locally in this stack (not imported from `NetworkStack`) to avoid cross-stack cyclic dependencies. Allows ingress from the Lambda SG on port 5432, and from the VPC CIDR (for RDS Proxy connections)
+- **RDS Proxy** — co-located with the cluster to avoid cross-stack cyclic dependencies. Pools connections across all concurrent Lambda instances. At 0.5 ACU Aurora supports ~90 connections; without the proxy, a burst of 50 Lambda invocations each opening a `pg` pool would exhaust them. Configured with TLS required, 90% max connections, and 5-minute idle timeout
+  - **Proxy Security Group** — allows ingress from VPC CIDR on port 5432
+  - Exports `proxyEndpoint` as a string to `ApiStack` (not as a CDK construct reference)
+- Exports `secret` (ISecret) and `proxyEndpoint` (string) — both are resolved to primitive values by consuming stacks, preventing CDK from creating implicit cross-stack `Fn::GetAtt` references
 
 ### 5. ApiStack
+- Receives `dbSecret` (ISecret) and `proxyEndpoint` (string) from `DatabaseStack` — no CDK construct objects (like `DatabaseCluster`) cross the stack boundary
 - **REST API Gateway** with:
   - Cognito User Pool Authorizer on all protected endpoints
   - Request validation
@@ -218,9 +227,10 @@ CognitoStack ──────────────────────�
   - Usage plan with rate limiting (100 req/s, 10K/day)
 - **Service Constructs** — each domain entity (Users, Customers, Invoices, Revenue, Dashboard) is a CDK construct that:
   1. Creates Lambda functions via `setupServiceRoutes` helper
-  2. Grants each Lambda access to the Aurora secret
-  3. Opens security group ingress from Lambda to Aurora
+  2. Passes `dbSecretArn` (string) and `proxyEndpoint` (string) as environment variables
+  3. Grants each Lambda IAM access to the Secrets Manager secret via `dbSecretArn`
   4. Wires the Lambda to an API Gateway resource + method
+  - **Note**: Lambda → Aurora connectivity is handled by security group rules in `DatabaseStack` (DB SG allows Lambda SG ingress), not by `cluster.connections.allowFrom()` calls in this stack. This avoids cross-stack cyclic dependencies.
 - Exports **Lambda function names** via SSM and CfnOutputs for direct invocation
 - Exposes **readLambdaArns** for the Amplify service role IAM grant
 
@@ -237,9 +247,10 @@ CognitoStack ──────────────────────�
 Each Lambda:
 - Runs on Node.js 20.x, bundled with esbuild (minified + source maps)
 - Deployed inside the VPC (private subnets) with the Lambda security group
-- Receives `DB_SECRET_ARN` and `DB_HOST` (RDS Proxy endpoint) as environment variables
+- Receives `DB_SECRET_ARN` and `DB_HOST` (RDS Proxy endpoint) as environment variables — both are plain strings, not CDK construct references
 - Uses `@dashboard-app/core` to initialise a `pg` pool with `max: 1` connection (the proxy handles pooling across instances)
 - Extracts the authenticated username from `event.requestContext.authorizer.claims`
+- Connectivity to Aurora is established through the security group chain: Lambda SG → RDS Proxy SG → Database SG (all ingress rules are defined in `DatabaseStack`)
 
 ---
 
@@ -563,3 +574,90 @@ All environment variables — including secrets (`AUTH_SECRET`, `COGNITO_CLIENT_
 pnpm quality:check        # Lint + format check + type check (all packages)
 pnpm test                 # Run tests across all packages
 ```
+
+---
+
+## Cross-Stack Dependency Design
+
+This project enforces a strict rule to prevent CDK cyclic dependency errors: **only primitive values (strings, ARNs) cross stack boundaries — never CDK construct objects like `DatabaseCluster` or `SecurityGroup`.**
+
+See [CYCLIC_DEPENDENCY_POSTMORTEM.md](./CYCLIC_DEPENDENCY_POSTMORTEM.md) for the full history of how this design was reached.
+
+### The Rule
+
+| ✅ Safe to pass cross-stack | ❌ Causes cycles |
+|---|---|
+| `databaseStack.secret` (ISecret → resolves to ARN string) | `databaseStack.cluster` (DatabaseCluster construct) |
+| `databaseStack.proxyEndpoint` (string) | `databaseStack.proxy` (DatabaseProxy construct) |
+| `networkStack.securityGroups.lambda` (for `addIngressRule` only) | Any `.connections.allowFrom()` on cross-stack resources |
+
+### Why CDK Constructs Cause Cycles
+
+CDK's convenience methods like `cluster.connections.allowFrom(fn, port)` silently generate CloudFormation cross-stack references (`Fn::ImportValue` / `Fn::GetAtt`). When both stacks already depend on each other through other paths, these implicit references close the loop:
+
+```
+// This one-liner creates a REVERSE dependency from DatabaseStack → ApiStack:
+props.cluster.connections.allowFrom(lambdaFunction, ec2.Port.tcp(5432));
+// CDK modifies the cluster's SG (in DatabaseStack) to reference the Lambda (in ApiStack)
+```
+
+### How This Project Avoids Cycles
+
+1. **Co-locate related resources**: The database SG, RDS Proxy, proxy SG, and Aurora cluster all live in `DatabaseStack`. No cross-stack SG references between them.
+2. **Pass strings, not constructs**: `ApiStack` receives `dbSecret.secretArn` and `proxyEndpoint` as strings, not the `cluster` or `proxy` objects.
+3. **Use `addIngressRule()` instead of `connections.allowFrom()`**: Explicit port numbers avoid CDK resolving the "default port" of a cross-stack resource.
+4. **Use VPC CIDR for cross-stack SG ingress**: Where a SG in one stack needs to allow traffic from a SG in another stack, use `ec2.Peer.ipv4(vpc.vpcCidrBlock)` instead of referencing the remote SG directly.
+
+### Stack Interface Summary
+
+```
+NetworkStack exports:
+  → vpc (IVpc)                          consumed by DatabaseStack, ApiStack
+  → securityGroups.lambda (SecurityGroup) consumed by DatabaseStack (ingress rules), ApiStack (Lambda SGs)
+  → logGroup (LogGroup)                  consumed by ApiStack
+
+DatabaseStack exports:
+  → secret (ISecret)                     consumed by ApiStack (resolved to ARN string)
+  → proxyEndpoint (string)               consumed by ApiStack
+
+CognitoStack exports:
+  → userPool (UserPool)                  consumed by ApiStack, AmplifyHostingStack
+  → oauthClient (UserPoolClient)         consumed by AmplifyHostingStack
+
+SharedResourcesStack exports:
+  → commonLayer (ILayerVersion)          consumed by ApiStack
+
+ApiStack exports:
+  → restApiService.restApi.url (string)  consumed by AmplifyHostingStack
+  → readLambdaArns (string[])            consumed by AmplifyHostingStack
+  → lambdaFunctionNames (Record)         consumed by AmplifyHostingStack
+```
+
+---
+
+## Troubleshooting
+
+### CDK `«DependencyCycle»` Error
+
+**Symptom**: `cdk synth` fails with `«DependencyCycle» 'StackA' depends on 'StackB' ... Adding this dependency would create a cyclic reference.`
+
+**Root Cause**: A CDK construct object (like `DatabaseCluster`, `SecurityGroup`, or `DatabaseProxy`) was passed from one stack to another, and a method call on that object (like `.connections.allowFrom()`, `.grantRead()`, or property access that resolves to `Fn::GetAtt`) created an implicit reverse cross-stack reference.
+
+**Fix**: Follow the [Cross-Stack Dependency Design](#cross-stack-dependency-design) rules:
+1. Never pass CDK construct objects across stack boundaries if both stacks already have a dependency relationship
+2. Pass resolved primitive values (ARN strings, endpoint strings) instead
+3. Use `addIngressRule()` with explicit ports instead of `connections.allowFrom()`
+4. Co-locate resources that need to reference each other (e.g., RDS Proxy + Aurora cluster + their SGs all in `DatabaseStack`)
+
+### CloudFormation "Cannot delete export" During Deploy
+
+**Symptom**: `cdk deploy` fails with `Cannot delete export StackName:ExportsOutput... as it is in use by OtherStack.`
+
+**Root Cause**: You changed the code so that Stack B no longer imports a value from Stack A, but CDK tries to deploy Stack A first (removing the export) before Stack B has been updated to stop importing it.
+
+**Fix**: Deploy in phases:
+1. First deploy Stack A with the old export **retained** (add a temporary `CfnOutput` with the same export name)
+2. Deploy Stack B with `--exclusively` flag (skips dependency stacks) so it stops importing the old export
+3. Deploy Stack A again to remove the temporary export
+
+See [CYCLIC_DEPENDENCY_POSTMORTEM.md](./CYCLIC_DEPENDENCY_POSTMORTEM.md) for a detailed walkthrough of this exact scenario.

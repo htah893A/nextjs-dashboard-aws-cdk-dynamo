@@ -3,11 +3,10 @@ import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodeJs from 'aws-cdk-lib/aws-lambda-nodejs';
-import * as rds from 'aws-cdk-lib/aws-rds';
 import { createNodeJsLambda } from '../helpers';
 
 export interface SeedServiceProps {
-  cluster: rds.DatabaseCluster;
+  dbSecretArn: string;
   proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   vpc: ec2.IVpc;
@@ -20,13 +19,7 @@ export class SeedService extends Construct {
   constructor(scope: Construct, id: string, props: SeedServiceProps) {
     super(scope, id);
 
-    const { cluster, vpc, commonLayer } = props;
-
-    if (!cluster.secret) {
-      throw new Error('Database cluster does not have a secret');
-    }
-
-    const lambdaSg = props.securityGroup;
+    const { vpc, commonLayer } = props;
 
     this.seedFunction = createNodeJsLambda(this, 'SeedLambda', {
       lambdaRelPath: 'seed/index.ts',
@@ -34,17 +27,17 @@ export class SeedService extends Construct {
       initialPolicy: [
         new cdk.aws_iam.PolicyStatement({
           actions: ['secretsmanager:GetSecretValue'],
-          resources: [cluster.secret.secretArn],
+          resources: [props.dbSecretArn],
         }),
       ],
       environment: {
-        DB_SECRET_ARN: cluster.secret.secretArn,
+        DB_SECRET_ARN: props.dbSecretArn,
         DB_HOST: props.proxyEndpoint,
       },
       timeout: 60,
       layers: commonLayer ? [commonLayer] : undefined,
       vpc,
-      securityGroups: [lambdaSg],
+      securityGroups: [props.securityGroup],
     });
 
     new cdk.CfnOutput(this, 'SeedFunctionName', {

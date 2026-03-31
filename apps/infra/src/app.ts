@@ -38,7 +38,6 @@ const cognitoStack = new CognitoStack(app, 'DashboardCognitoStack', {
 const databaseStack = new DatabaseStack(app, 'DashboardDatabaseStack', {
   env,
   vpc: networkStack.vpc,
-  securityGroup: networkStack.securityGroups.database,
   lambdaSecurityGroup: networkStack.securityGroups.lambda,
   dbName: config.dbName || 'dashboarddb',
   dbUsername: config.dbUsername || 'dbadmin',
@@ -49,8 +48,8 @@ const apiStack = new ApiStack(app, 'DashboardApiStack', {
   env,
   vpc: networkStack.vpc,
   userPool: cognitoStack.userPool,
-  cluster: databaseStack.cluster,
-  proxyEndpoint: databaseStack.proxy.endpoint,
+  dbSecret: databaseStack.secret,
+  proxyEndpoint: databaseStack.proxyEndpoint,
   securityGroup: networkStack.securityGroups.lambda,
   commonLayer: sharedResourcesStack.commonLayer,
   logGroup: networkStack.logGroup,

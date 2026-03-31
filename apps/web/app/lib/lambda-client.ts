@@ -2,7 +2,7 @@ import { LambdaClient, InvokeCommand } from '@aws-sdk/client-lambda';
 import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
 
-const client = new LambdaClient({ region: process.env.AWS_REGION });
+const client = new LambdaClient({ region: process.env.APP_AWS_REGION || process.env.AWS_REGION });
 
 /**
  * Invokes a Lambda function directly from Server Components,

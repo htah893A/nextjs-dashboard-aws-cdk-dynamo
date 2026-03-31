@@ -4,10 +4,10 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
-import * as rds from 'aws-cdk-lib/aws-rds';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 import {
   RestApiService,
@@ -23,7 +23,7 @@ import { SSM_PARAM_PREFIX } from '../utils/constants';
 export interface ApiStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   userPool: cognito.UserPool;
-  cluster: rds.DatabaseCluster;
+  dbSecret: secretsmanager.ISecret;
   proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   commonLayer: lambda.ILayerVersion;
@@ -40,6 +40,8 @@ export class ApiStack extends cdk.Stack {
     super(scope, id, props);
 
     const paramPrefix = SSM_PARAM_PREFIX;
+
+    const proxyEndpoint = props.proxyEndpoint;
 
     // CloudWatch logging for API Gateway
     const apiGatewayCloudWatchRole = new iam.Role(
@@ -94,8 +96,8 @@ export class ApiStack extends cdk.Stack {
     // Service constructs
     const serviceProps = {
       restApi: this.restApiService,
-      cluster: props.cluster,
-      proxyEndpoint: props.proxyEndpoint,
+      dbSecretArn: props.dbSecret.secretArn,
+      proxyEndpoint,
       securityGroup: props.securityGroup,
       vpc: props.vpc,
       commonLayer: props.commonLayer,
@@ -108,8 +110,8 @@ export class ApiStack extends cdk.Stack {
     const dashboardService = new DashboardService(this, 'DashboardService', serviceProps);
 
     new SeedService(this, 'SeedService', {
-      cluster: props.cluster,
-      proxyEndpoint: props.proxyEndpoint,
+      dbSecretArn: props.dbSecret.secretArn,
+      proxyEndpoint,
       securityGroup: props.securityGroup,
       vpc: props.vpc,
       commonLayer: props.commonLayer,

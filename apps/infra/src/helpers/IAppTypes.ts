@@ -1,7 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
-import * as rds from 'aws-cdk-lib/aws-rds';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import { RestApiService } from '../constructs/RestApiService';
 
@@ -19,7 +18,7 @@ export type IAppConfig = {
 
 export interface IServiceProps extends cdk.StackProps {
   restApi: RestApiService;
-  cluster: rds.DatabaseCluster;
+  dbSecretArn: string;
   proxyEndpoint: string;
   securityGroup: ec2.SecurityGroup;
   vpc: ec2.IVpc;

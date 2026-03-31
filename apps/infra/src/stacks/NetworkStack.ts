@@ -81,10 +81,10 @@ export class NetworkStack extends cdk.Stack {
       }),
     };
 
-    this.securityGroups.database.connections.allowFrom(
+    this.securityGroups.database.addIngressRule(
       this.securityGroups.lambda,
       ec2.Port.tcp(5432),
-      'Allow Lambda to access Aurora database'
+      'Allow Lambda to access Aurora database',
     );
 
     new ssm.StringParameter(this, 'VpcIdParameter', {

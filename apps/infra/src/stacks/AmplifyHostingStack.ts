@@ -59,7 +59,7 @@ export class AmplifyHostingStack extends cdk.Stack {
     const environmentVariables: amplify.CfnApp.EnvironmentVariableProperty[] = [
       // Plain values from other stacks
       { name: 'API_ENDPOINT', value: props.apiEndpoint },
-      { name: 'AWS_REGION', value: this.region },
+      { name: 'APP_AWS_REGION', value: this.region },
       { name: 'COGNITO_USER_POOL_ID', value: props.userPool.userPoolId },
       { name: 'COGNITO_CLIENT_ID', value: props.oauthClient.userPoolClientId },
 
@@ -71,7 +71,7 @@ export class AmplifyHostingStack extends cdk.Stack {
       },
       {
         name: 'COGNITO_CLIENT_SECRET',
-        value: `{{resolve:secretsmanager:${props.oauthClient.userPoolClientSecret.unsafeUnwrap()}}}`,
+        value: props.oauthClient.userPoolClientSecret.unsafeUnwrap(),
       },
 
       // Lambda function names for direct invocation
@@ -92,23 +92,26 @@ export class AmplifyHostingStack extends cdk.Stack {
       iamServiceRole: serviceRole.roleArn,
       platform: 'WEB_COMPUTE',
       buildSpec: cdk.Fn.sub(`version: 1
-frontend:
-  phases:
-    preBuild:
-      commands:
-        - npm install -g pnpm@9
-        - pnpm install --frozen-lockfile
-    build:
-      commands:
-        - pnpm --filter @dashboard-app/web build
-  artifacts:
-    baseDirectory: apps/web/.next
-    files:
-      - '**/*'
-  cache:
-    paths:
-      - node_modules/**/*
-      - .pnpm-store/**/*
+applications:
+  - appRoot: apps/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - npm install -g pnpm@9
+            - cd ../.. && pnpm install --frozen-lockfile
+            - cd ../.. && pnpm --filter @dashboard-app/types build
+        build:
+          commands:
+            - cd ../.. && pnpm --filter @dashboard-app/web build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - ../../node_modules/**/*
+          - .next/cache/**/*
 `),
       environmentVariables,
     });

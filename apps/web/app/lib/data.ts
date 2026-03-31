@@ -8,6 +8,7 @@ import {
 } from '@dashboard-app/types';
 import { formatCurrency } from './utils';
 import { lambdaInvoke } from './lambda-client';
+import { isRedirectError } from 'next/dist/client/components/redirect-error';
 
 // Lambda function names — set via env vars from CDK outputs
 const FN = {
@@ -25,6 +26,7 @@ export async function fetchRevenue() {
   try {
     return await lambdaInvoke<Revenue[]>(FN.revenue);
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch revenue data.');
   }
@@ -38,6 +40,7 @@ export async function fetchLatestInvoices() {
       amount: formatCurrency(invoice.amount),
     }));
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch the latest invoices.');
   }
@@ -59,6 +62,7 @@ export async function fetchCardData() {
       totalPendingInvoices: formatCurrency(data.totalPendingInvoices),
     };
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch card data.');
   }
@@ -76,6 +80,7 @@ export async function fetchFilteredInvoices(
       },
     });
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch invoices.');
   }
@@ -88,6 +93,7 @@ export async function fetchInvoicesPages(query: string) {
     });
     return data.totalPages;
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch total number of invoices.');
   }
@@ -103,6 +109,7 @@ export async function fetchInvoiceById(id: string) {
       amount: data.amount / 100,
     };
   } catch (error: any) {
+    if (isRedirectError(error)) throw error;
     if (error.message?.includes('404')) {
       return null;
     }
@@ -115,6 +122,7 @@ export async function fetchCustomers() {
   try {
     return await lambdaInvoke<CustomerField[]>(FN.customers);
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch all customers.');
   }
@@ -132,6 +140,7 @@ export async function fetchFilteredCustomers(query: string) {
       total_paid: formatCurrency(customer.total_paid),
     }));
   } catch (error) {
+    if (isRedirectError(error)) throw error;
     console.error('Lambda Error:', error);
     throw new Error('Failed to fetch customer table.');
   }

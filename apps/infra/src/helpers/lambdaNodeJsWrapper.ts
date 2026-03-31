@@ -72,14 +72,10 @@ export const setupServiceRoutes = (
   props: IServiceProps,
   routes: IRouteMapping[],
 ): lambdaNodeJs.NodejsFunction[] => {
-  const { restApi, cluster, securityGroup, vpc, commonLayer, proxyEndpoint } = props;
-
-  if (!cluster.secret) {
-    throw new Error('Database cluster does not have a secret');
-  }
+  const { restApi, dbSecretArn, securityGroup, vpc, commonLayer, proxyEndpoint } = props;
 
   const environment = {
-    DB_SECRET_ARN: cluster.secret.secretArn,
+    DB_SECRET_ARN: dbSecretArn,
     DB_HOST: proxyEndpoint,
     ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || 'http://localhost:3000',
     NODE_ENV: process.env.NODE_ENV || 'production',
@@ -101,11 +97,9 @@ export const setupServiceRoutes = (
     fn.addToRolePolicy(
       new cdk.aws_iam.PolicyStatement({
         actions: ['secretsmanager:GetSecretValue'],
-        resources: [cluster.secret!.secretArn],
+        resources: [dbSecretArn],
       }),
     );
-
-    cluster.connections.allowFrom(fn, ec2.Port.tcp(5432));
 
     restApi.addLambdaMethod({ resource, httpMethod, lambda: fn });
 
