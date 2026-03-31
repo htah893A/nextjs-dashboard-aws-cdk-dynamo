@@ -6,7 +6,6 @@ import { NetworkStack } from './stacks/NetworkStack';
 import { CognitoStack } from './stacks/CognitoStack';
 import { DatabaseStack } from './stacks/DatabaseStack';
 import { ApiStack } from './stacks/ApiStack';
-import { AmplifyHostingStack } from './stacks/AmplifyHostingStack';
 import { getConfig } from './helpers/getConfig';
 
 const config = getConfig();
@@ -53,29 +52,9 @@ const apiStack = new ApiStack(app, 'DashboardApiStack', {
   securityGroup: networkStack.securityGroups.lambda,
   commonLayer: sharedResourcesStack.commonLayer,
   logGroup: networkStack.logGroup,
-  corsOrigins: ['http://localhost:3000'],
+  corsOrigins: ['http://localhost:3000', 'https://*.vercel.app'],
   description: 'API Gateway for Dashboard Application',
 });
-
-// Amplify Hosting — only created when GITHUB_REPOSITORY is set
-const githubRepo = process.env.GITHUB_REPOSITORY;
-if (githubRepo) {
-  const amplifyStack = new AmplifyHostingStack(app, 'DashboardAmplifyStack', {
-    env,
-    repository: githubRepo,
-    oauthToken: cdk.SecretValue.secretsManager('github-token'),
-    userPool: cognitoStack.userPool,
-    oauthClient: cognitoStack.oauthClient,
-    apiEndpoint: apiStack.restApiService.restApi.url,
-    readLambdaArns: apiStack.readLambdaArns,
-    lambdaFunctionNames: apiStack.lambdaFunctionNames,
-    branch: process.env.AMPLIFY_BRANCH || 'main',
-    description: 'Amplify Hosting for Dashboard Application',
-  });
-
-  amplifyStack.addDependency(apiStack);
-  amplifyStack.addDependency(cognitoStack);
-}
 
 databaseStack.addDependency(networkStack);
 databaseStack.addDependency(sharedResourcesStack);

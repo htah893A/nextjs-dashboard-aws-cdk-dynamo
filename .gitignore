@@ -62,4 +62,6 @@ ENV/
 
 # Temporary files
 .pnpm-store/
-amplify-env-vars.json
+
+# Vercel
+.vercel

@@ -1,0 +1,258 @@
+# Deploying to Vercel
+
+This guide covers deploying the Next.js frontend to Vercel while keeping the AWS backend infrastructure.
+
+## Prerequisites
+
+- [Vercel Account](https://vercel.com/signup) (free tier works great)
+- Vercel CLI installed: `npm i -g vercel`
+- AWS backend deployed (CDK stacks)
+
+## Architecture
+
+```
+┌─────────────────┐
+│  Vercel         │
+│  (Next.js App)  │
+└────────┬────────┘
+         │
+         │ HTTPS
+         ▼
+┌─────────────────┐      ┌──────────────┐
+│  AWS API Gateway│─────▶│ AWS Lambda   │
+│                 │      │ Functions    │
+└─────────────────┘      └──────┬───────┘
+                                │
+                                ▼
+                         ┌──────────────┐
+                         │ Aurora DB    │
+                         │ (PostgreSQL) │
+                         └──────────────┘
+```
+
+## Step 1: Deploy AWS Backend
+
+First, ensure all AWS infrastructure is deployed:
+
+```bash
+cd apps/infra
+
+# Set environment variables
+export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+export AWS_REGION=us-east-1
+
+# Deploy stacks
+npx cdk deploy --all
+```
+
+## Step 2: Get AWS Resources Info
+
+After deployment, collect these values:
+
+```bash
+# Get API Gateway URL
+aws cloudformation describe-stacks \
+  --stack-name DashboardApiStack \
+  --query 'Stacks[0].Outputs[?OutputKey==`ApiUrl`].OutputValue' \
+  --output text
+
+# Get Cognito User Pool ID
+aws cloudformation describe-stacks \
+  --stack-name DashboardCognitoStack \
+  --query 'Stacks[0].Outputs[?OutputKey==`UserPoolId`].OutputValue' \
+  --output text
+
+# Get Cognito Client ID
+aws cloudformation describe-stacks \
+  --stack-name DashboardCognitoStack \
+  --query 'Stacks[0].Outputs[?OutputKey==`OAuthClientId`].OutputValue' \
+  --output text
+
+# Get Lambda function names
+aws lambda list-functions \
+  --query 'Functions[?starts_with(FunctionName, `DashboardApiStack`)].FunctionName' \
+  --output table
+```
+
+## Step 3: Install Vercel CLI
+
+```bash
+npm i -g vercel
+```
+
+## Step 4: Deploy to Vercel
+
+### Option A: Deploy via CLI (Recommended for First Time)
+
+```bash
+# From repo root
+vercel
+
+# Follow the prompts:
+# - Link to existing project? No
+# - Project name? nextjs-dashboard-aws-cdk (or your choice)
+# - Directory? ./ (repo root)
+# - Override settings? Yes
+#   - Build Command: cd ../.. && pnpm install && pnpm --filter @dashboard-app/types build && pnpm --filter @dashboard-app/web build
+#   - Output Directory: apps/web/.next
+#   - Install Command: pnpm install
+```
+
+### Option B: Deploy via Vercel Dashboard
+
+1. Go to [vercel.com/new](https://vercel.com/new)
+2. Import your GitHub repository
+3. Configure project:
+   - **Framework Preset**: Next.js
+   - **Root Directory**: `./` (leave as repo root)
+   - **Build Command**: `cd ../.. && pnpm install && pnpm --filter @dashboard-app/types build && pnpm --filter @dashboard-app/web build`
+   - **Output Directory**: `apps/web/.next`
+   - **Install Command**: `pnpm install`
+
+## Step 5: Configure Environment Variables
+
+In Vercel Dashboard → Your Project → Settings → Environment Variables, add:
+
+### Required Variables
+
+```bash
+# AWS Configuration
+AWS_REGION=us-east-1
+
+# Cognito (from Step 2)
+COGNITO_USER_POOL_ID=us-east-1_xxxxxxxxx
+COGNITO_CLIENT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxx
+COGNITO_CLIENT_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# NextAuth
+AUTH_SECRET=<generate-random-32-char-string>
+AUTH_URL=https://your-app.vercel.app
+
+# API Endpoint (from Step 2)
+API_ENDPOINT=https://xxxxxxxxxx.execute-api.us-east-1.amazonaws.com/api/
+
+# Lambda Function Names (from Step 2)
+LAMBDA_GET_REVENUE=DashboardApiStack-RevenueService...
+LAMBDA_GET_LATEST_INVOICES=DashboardApiStack-Dashboard...
+LAMBDA_GET_CARD_DATA=DashboardApiStack-Dashboard...
+LAMBDA_GET_FILTERED_INVOICES=DashboardApiStack-Dashboard...
+LAMBDA_GET_INVOICES_PAGES=DashboardApiStack-Dashboard...
+LAMBDA_GET_FILTERED_CUSTOMERS=DashboardApiStack-Dashboard...
+LAMBDA_GET_CUSTOMERS=DashboardApiStack-CustomerService...
+LAMBDA_GET_INVOICE_BY_ID=DashboardApiStack-InvoiceService...
+```
+
+### Generate AUTH_SECRET
+
+```bash
+openssl rand -base64 32
+```
+
+## Step 6: Update Cognito Callback URLs
+
+Your Vercel deployment needs to be added to Cognito's allowed callback URLs:
+
+```bash
+# Get your Vercel URL (e.g., https://your-app.vercel.app)
+VERCEL_URL="https://your-app.vercel.app"
+
+# Update Cognito callback URLs
+aws cognito-idp update-user-pool-client \
+  --user-pool-id <YOUR_USER_POOL_ID> \
+  --client-id <YOUR_CLIENT_ID> \
+  --callback-urls "http://localhost:3000/api/auth/callback/cognito" "$VERCEL_URL/api/auth/callback/cognito" \
+  --logout-urls "http://localhost:3000" "$VERCEL_URL" \
+  --allowed-o-auth-flows "code" \
+  --allowed-o-auth-scopes "openid" "email" "profile" \
+  --allowed-o-auth-flows-user-pool-client
+```
+
+## Step 7: Update API Gateway CORS
+
+Update the CDK to allow your Vercel domain:
+
+```typescript
+// apps/infra/src/app.ts
+const apiStack = new ApiStack(app, 'DashboardApiStack', {
+  // ...
+  corsOrigins: [
+    'http://localhost:3000',
+    'https://your-app.vercel.app',
+    'https://*.vercel.app' // Allows all preview deployments
+  ],
+});
+```
+
+Then redeploy:
+
+```bash
+cd apps/infra
+npx cdk deploy DashboardApiStack
+```
+
+## Step 8: Verify Deployment
+
+1. Visit your Vercel URL
+2. Test login with Cognito
+3. Verify dashboard data loads
+4. Test create/edit invoice functionality
+
+## Turborepo + Vercel Benefits
+
+✅ **Native Support**: Vercel owns Turborepo - zero configuration issues
+✅ **Automatic Caching**: Turborepo's remote caching works out of the box
+✅ **Preview Deployments**: Every PR gets a unique preview URL
+✅ **Edge Network**: Global CDN for fast loading
+✅ **Zero Config**: Just works with monorepos
+
+## Continuous Deployment
+
+Vercel automatically deploys:
+- **Production**: When you push to `main` branch
+- **Preview**: When you create/update a PR
+
+## Troubleshooting
+
+### Build Fails: "Cannot find module @dashboard-app/types"
+
+Ensure the build command includes the types package:
+```bash
+cd ../.. && pnpm install && pnpm --filter @dashboard-app/types build && pnpm --filter @dashboard-app/web build
+```
+
+### "Invalid redirect_uri"
+
+Update Cognito callback URLs to include your Vercel domain (Step 6)
+
+### CORS Errors
+
+Add your Vercel domain to API Gateway CORS settings (Step 7)
+
+### Environment Variables Not Working
+
+- Variables must be added in Vercel Dashboard
+- Redeploy after adding variables
+- Variables are environment-specific (Production/Preview/Development)
+
+## Cost Comparison
+
+| Service | Amplify | Vercel |
+|---------|---------|--------|
+| Pricing | $0.01/min build + $0.15/GB served | Free tier: 100GB bandwidth |
+| SSR | Complex setup | Native support |
+| Monorepo | Manual config | Automatic detection |
+| Turborepo | Known issues | Native support |
+| Cold starts | Yes | Minimal |
+
+## Next Steps
+
+- Set up Vercel Analytics (free)
+- Enable Vercel Speed Insights
+- Configure custom domain
+- Set up preview deployments for PRs
+
+## Resources
+
+- [Vercel Documentation](https://vercel.com/docs)
+- [Next.js on Vercel](https://vercel.com/docs/frameworks/nextjs)
+- [Turborepo with Vercel](https://vercel.com/docs/monorepos/turborepo)

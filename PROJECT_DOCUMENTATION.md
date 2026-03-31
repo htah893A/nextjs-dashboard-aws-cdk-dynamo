@@ -83,7 +83,7 @@ The app uses a **dual-path architecture**:
 | Technology | Purpose |
 |---|---|
 | AWS CDK v2 | Infrastructure as Code — defines all AWS resources in TypeScript |
-| AWS Amplify Hosting | Managed Next.js SSR hosting with CI/CD from GitHub |
+| Vercel | Managed Next.js SSR hosting with CI/CD from GitHub (native Turborepo support) |
 | API Gateway (REST) | HTTP endpoint with Cognito authorizer, rate limiting, CORS |
 | AWS Lambda (Node.js 20.x) | Business logic handlers for each domain entity |
 | Aurora Serverless v2 (PostgreSQL 16.6) | Relational database with auto-scaling (0.5–4 ACU) |
@@ -116,8 +116,7 @@ nextjs-dashboard-aws-cdk/
 │   │   │   │   ├── NetworkStack.ts
 │   │   │   │   ├── CognitoStack.ts
 │   │   │   │   ├── DatabaseStack.ts      # Aurora + RDS Proxy
-│   │   │   │   ├── ApiStack.ts
-│   │   │   │   └── AmplifyHostingStack.ts # Amplify Hosting (conditional)
+│   │   │   │   └── ApiStack.ts           # API Gateway + Lambda
 │   │   │   ├── constructs/     # Reusable L3 constructs
 │   │   │   │   ├── RestApiService.ts     # API Gateway + Cognito authorizer
 │   │   │   │   ├── UserService.ts        # CRUD Lambda routes
@@ -178,10 +177,10 @@ The CDK app (`apps/infra/src/app.ts`) deploys **6 stacks** with explicit depende
 ```
 SharedResourcesStack ──┐
                        ├──► DatabaseStack ──┐
-NetworkStack ──────────┤                    ├──► ApiStack ──┐
-                       └────────────────────┘               │
-                                                            ├──► AmplifyHostingStack
-CognitoStack ──────────────────────────────────────────────┘
+NetworkStack ──────────┤                    ├──► ApiStack
+                       └────────────────────┘
+
+CognitoStack
 ```
 
 All arrows are one-directional. No stack depends on a stack that depends on it. This is enforced by passing only primitive values (strings, ARNs) between stacks rather than CDK construct objects — see [Cross-Stack Dependency Design](#cross-stack-dependency-design) for details.
@@ -232,16 +231,6 @@ All arrows are one-directional. No stack depends on a stack that depends on it. 
   4. Wires the Lambda to an API Gateway resource + method
   - **Note**: Lambda → Aurora connectivity is handled by security group rules in `DatabaseStack` (DB SG allows Lambda SG ingress), not by `cluster.connections.allowFrom()` calls in this stack. This avoids cross-stack cyclic dependencies.
 - Exports **Lambda function names** via SSM and CfnOutputs for direct invocation
-- Exposes **readLambdaArns** for the Amplify service role IAM grant
-
-### 6. AmplifyHostingStack (conditional — requires `GITHUB_REPOSITORY` env var)
-- **Amplify Hosting** app with `WEB_COMPUTE` platform (SSR support for Next.js)
-- **IAM Service Role** with `lambda:InvokeFunction` scoped to read Lambda ARNs
-- Monorepo-aware build spec using pnpm and `AMPLIFY_MONOREPO_APP_ROOT`
-- **All environment variables wired via CDK** — no manual Amplify Console configuration:
-  - Plain values: `API_ENDPOINT`, `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, and all `LAMBDA_*` function names are passed directly from other stacks
-  - Secrets: `AUTH_SECRET` (auto-generated in Secrets Manager) and `COGNITO_CLIENT_SECRET` (from the Cognito OAuth client) are injected via CloudFormation dynamic references (`{{resolve:secretsmanager:...}}`), so they're resolved at deploy time and never stored in plaintext in the template
-- Outputs the default Amplify domain and post-deploy Cognito callback URL configuration
 
 ### Lambda Architecture
 Each Lambda:
@@ -436,11 +425,10 @@ Cognito ID tokens expire after 1 hour. The app refreshes them transparently in t
 
 Refresh tokens are valid for 30 days by default (configurable in Cognito). Users stay signed in across browser sessions without re-entering credentials.
 
-### Why Not Amplify UI / initiateAuth / Custom Credential Form?
+### Why Not Custom Credential Form?
 
-Three alternatives were considered and rejected:
+Two alternatives were considered and rejected:
 
-- **Amplify UI Authenticator component** — Provides a drop-in React login form, but couples the frontend to the Amplify client library and doesn't integrate cleanly with NextAuth's session management. Would require managing two session systems.
 - **Cognito `initiateAuth` API (SRP/USER_PASSWORD_AUTH)** — Would allow a custom email/password form, but requires implementing SRP challenge-response or sending passwords over the wire, plus manual token management. The OAuth flow delegates all of this to Cognito.
 - **NextAuth `CredentialsProvider` with Cognito** — Would preserve the course's form UI, but NextAuth explicitly discourages `CredentialsProvider` for production because it doesn't support refresh tokens or session rotation.
 
@@ -541,9 +529,9 @@ LAMBDA_GET_CUSTOMERS=<from CDK output>
 LAMBDA_GET_FILTERED_CUSTOMERS=<from CDK output>
 ```
 
-When deployed via **Amplify Hosting**, all of these are wired automatically by CDK — `AUTH_SECRET` and `COGNITO_CLIENT_SECRET` are injected from Secrets Manager via CloudFormation dynamic references, and all `LAMBDA_*` names are passed directly from the ApiStack. No manual Amplify Console configuration is needed.
+When deployed to **Vercel**, environment variables are configured in the Vercel Dashboard. The Next.js server process needs AWS credentials with `lambda:InvokeFunction` permission on the read Lambdas - these are automatically provided by Vercel's AWS integration or can be configured via environment variables.
 
-The Next.js server process needs AWS credentials with `lambda:InvokeFunction` permission on the read Lambdas. Amplify's CDK-provisioned service role handles this automatically. Locally, the AWS CLI profile is sufficient.
+For detailed Vercel deployment instructions, see **[VERCEL_DEPLOYMENT.md](./VERCEL_DEPLOYMENT.md)**.
 
 ### Deploy Infrastructure
 ```bash
@@ -552,20 +540,13 @@ pnpm cdk:diff             # Preview changes
 pnpm cdk:deploy           # Deploy all stacks (respects dependency order)
 ```
 
-### Deploy with Amplify Hosting
-```bash
-# 1. Store your GitHub personal access token in Secrets Manager
-aws secretsmanager create-secret --name github-token --secret-string "<your-github-pat>"
+### Deploy Frontend to Vercel
 
-# 2. Deploy with the Amplify stack enabled
-GITHUB_REPOSITORY=https://github.com/<owner>/<repo> pnpm cdk:deploy
-
-# 3. After first deploy, update Cognito OAuth client:
-#    - Callback URL: https://<branch>.<app-id>.amplifyapp.com/api/auth/callback/cognito
-#    - Logout URL: https://<branch>.<app-id>.amplifyapp.com
-```
-
-All environment variables — including secrets (`AUTH_SECRET`, `COGNITO_CLIENT_SECRET`) and Lambda function names — are wired automatically by CDK. No manual Amplify Console configuration is needed. Secrets are injected via CloudFormation dynamic references from Secrets Manager, so they never appear in plaintext in the CloudFormation template.
+See the comprehensive **[Vercel Deployment Guide](./VERCEL_DEPLOYMENT.md)** for step-by-step instructions on:
+- Setting up environment variables
+- Configuring Cognito callback URLs
+- Deploying with Turborepo support
+- Continuous deployment from GitHub
 
 ### Quality Checks
 ```bash
@@ -619,16 +600,15 @@ DatabaseStack exports:
   → proxyEndpoint (string)               consumed by ApiStack
 
 CognitoStack exports:
-  → userPool (UserPool)                  consumed by ApiStack, AmplifyHostingStack
-  → oauthClient (UserPoolClient)         consumed by AmplifyHostingStack
+  → userPool (UserPool)                  consumed by ApiStack
+  → oauthClient (UserPoolClient)         consumed by Next.js (via env vars)
 
 SharedResourcesStack exports:
   → commonLayer (ILayerVersion)          consumed by ApiStack
 
 ApiStack exports:
-  → restApiService.restApi.url (string)  consumed by AmplifyHostingStack
-  → readLambdaArns (string[])            consumed by AmplifyHostingStack
-  → lambdaFunctionNames (Record)         consumed by AmplifyHostingStack
+  → restApiService.restApi.url (string)  consumed by Next.js (API_ENDPOINT env var)
+  → lambdaFunctionNames (Record)         consumed by Next.js (LAMBDA_* env vars)
 ```
 
 ---
