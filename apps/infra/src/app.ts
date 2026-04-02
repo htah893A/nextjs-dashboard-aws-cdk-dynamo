@@ -6,6 +6,7 @@ import { NetworkStack } from './stacks/NetworkStack';
 import { CognitoStack } from './stacks/CognitoStack';
 import { DatabaseStack } from './stacks/DatabaseStack';
 import { ApiStack } from './stacks/ApiStack';
+import { EcsStack } from './stacks/EcsStack';
 import { getConfig } from './helpers/getConfig';
 
 const config = getConfig();
@@ -62,7 +63,7 @@ const apiStack = new ApiStack(app, 'DashboardApiStack', {
   securityGroup: networkStack.securityGroups.lambda,
   commonLayer: sharedResourcesStack.commonLayer,
   logGroup: networkStack.logGroup,
-  corsOrigins: ['http://localhost:3000', 'https://*.vercel.app'],
+  corsOrigins: ['http://localhost:3000'],
   description: 'API Gateway for Dashboard Application',
 });
 
@@ -73,6 +74,25 @@ apiStack.addDependency(networkStack);
 apiStack.addDependency(cognitoStack);
 apiStack.addDependency(databaseStack);
 apiStack.addDependency(sharedResourcesStack);
+
+const ecsStack = new EcsStack(app, 'DashboardEcsStack', {
+  env,
+  description: 'ECS Fargate hosting for Next.js Dashboard',
+  vpc: networkStack.vpc,
+  readLambdaArns: apiStack.readLambdaArns,
+  cognitoUserPoolId: cognitoStack.userPool.userPoolId,
+  oauthClientId: cognitoStack.oauthClient.userPoolClientId,
+  cognitoDomainPrefix: `dashboard-app-${config.awsAccountId}`,
+  apiEndpoint: apiStack.restApiService.restApi.url,
+  lambdaFunctionNames: apiStack.lambdaFunctionNames,
+  domainName: process.env.WEB_DOMAIN || 'dashboard.testapps24.com',
+  hostedZoneId: process.env.HOSTED_ZONE_ID || 'Z02399901OAZZ6ALVER07',
+  zoneName: process.env.ZONE_NAME || 'testapps24.com',
+});
+
+ecsStack.addDependency(networkStack);
+ecsStack.addDependency(apiStack);
+ecsStack.addDependency(cognitoStack);
 
 cdk.Tags.of(app).add('Project', 'DashboardApp');
 cdk.Tags.of(app).add('ManagedBy', 'AWS-CDK');

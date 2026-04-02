@@ -1,0 +1,8 @@
+**/node_modules
+**/.next
+**/.turbo
+.vercel
+.git
+.pnpm-store
+*.md
+apps/infra/cdk.out

@@ -1,8 +1,0 @@
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "pnpm install",
-  "buildCommand": "pnpm --filter @dashboard-app/types build && pnpm --filter @dashboard-app/web build",
-  "devCommand": "pnpm --filter @dashboard-app/web dev",
-  "framework": "nextjs",
-  "outputDirectory": "apps/web/.next"
-}

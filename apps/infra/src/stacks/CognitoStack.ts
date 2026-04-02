@@ -7,7 +7,7 @@ import { SSM_PARAM_PREFIX } from '../utils/constants';
 
 export interface CognitoStackProps extends cdk.StackProps {
   /**
-   * Extra allowed OAuth redirect URLs (e.g. Vercel). Must include the full path
+   * Extra allowed OAuth redirect URLs. Must include the full path
    * `https://<host>/api/auth/callback/cognito`. Set via env `COGNITO_OAUTH_CALLBACK_URLS` (comma-separated).
    */
   additionalOAuthCallbackUrls?: string[];

@@ -1,6 +1,6 @@
 # Next.js Dashboard with AWS CDK
 
-A modern full-stack dashboard application built with Turborepo monorepo, combining Next.js 15 frontend deployed on Vercel with a serverless AWS backend provisioned via AWS CDK.
+A modern full-stack dashboard application built with Turborepo monorepo, combining Next.js 15 frontend deployed on ECS/Fargate with a serverless AWS backend provisioned via AWS CDK.
 
 ## 🚀 Quick Start
 
@@ -12,29 +12,40 @@ A modern full-stack dashboard application built with Turborepo monorepo, combini
    npx cdk deploy --all
    ```
 
-2. **Deploy Frontend to Vercel**
+2. **Deploy Frontend to ECS**
    ```bash
-   vercel
-   # Or connect via GitHub at vercel.com/new
+   pnpm deploy:ecs
    ```
 
 3. **Configure Environment Variables**
-   - See [VERCEL_DEPLOYMENT.md](./VERCEL_DEPLOYMENT.md) for detailed setup
+   - See [ECS_DEPLOYMENT.md](./ECS_DEPLOYMENT.md) for detailed setup
 
 ## 📚 Documentation
 
 - **[PROJECT_DOCUMENTATION.md](./PROJECT_DOCUMENTATION.md)** - Complete technical documentation
-- **[VERCEL_DEPLOYMENT.md](./VERCEL_DEPLOYMENT.md)** - Vercel deployment guide
+- **[ECS_DEPLOYMENT.md](./ECS_DEPLOYMENT.md)** - ECS/Fargate deployment guide
 
 ## 🏗️ Architecture
 
 ```
-┌─────────────────┐
-│  Vercel         │
-│  (Next.js App)  │
-└────────┬────────┘
+┌──────────────────┐
+│    Route 53      │
+│ (Custom Domain)  │
+└────────┬─────────┘
          │
-         │ HTTPS
+         ▼
+┌──────────────────┐
+│       ALB        │
+│  (HTTPS / TLS)   │
+└────────┬─────────┘
+         │
+         ▼
+┌──────────────────┐
+│  ECS Fargate     │
+│  (Next.js App)   │
+└────────┬─────────┘
+         │
+         │ Direct Invoke / HTTPS
          ▼
 ┌─────────────────┐      ┌──────────────┐
 │  AWS API Gateway│─────▶│ AWS Lambda   │
@@ -59,12 +70,17 @@ A modern full-stack dashboard application built with Turborepo monorepo, combini
 
 ### Backend
 - **AWS CDK** (Infrastructure as Code)
+- **ECS Fargate** (Container hosting)
+- **ALB** (Load balancing + TLS)
+- **ECR** (Container registry)
 - **Aurora Serverless v2** (PostgreSQL)
 - **RDS Proxy** (Connection pooling)
 - **API Gateway** (REST API + Cognito auth)
 - **Lambda** (Node.js 20.x)
 - **Cognito** (User authentication)
 - **Secrets Manager** (Database credentials)
+- **Route 53** (DNS)
+- **ACM** (TLS certificates)
 
 ## 📦 Monorepo Structure
 
@@ -76,7 +92,6 @@ A modern full-stack dashboard application built with Turborepo monorepo, combini
 │   ├── types/          # Shared TypeScript types
 │   ├── lambdas/        # Lambda function implementations
 │   └── config-ts/      # Shared TypeScript config
-├── vercel.json         # Vercel configuration
 └── turbo.json          # Turborepo configuration
 ```
 
@@ -85,6 +100,8 @@ A modern full-stack dashboard application built with Turborepo monorepo, combini
 - **Dual-Path Architecture**:
   - Reads: Direct Lambda invocation (bypasses API Gateway)
   - Mutations: API Gateway with rate limiting
+- **ECS Fargate Hosting**: Auto-scaling (2-6 tasks), circuit breaker, rolling deployments
+- **HTTPS Everywhere**: ACM certificate + ALB TLS termination + HTTP→HTTPS redirect
 - **Serverless Backend**: Auto-scaling, pay-per-use
 - **Type-Safe**: End-to-end TypeScript
 - **Monorepo**: Turborepo for efficient builds
@@ -109,15 +126,10 @@ pnpm test
 # Lint & format
 pnpm quality:check
 pnpm quality:fix
+
+# Deploy to ECS (build, push, rolling update)
+pnpm deploy:ecs
 ```
-
-## 📊 Why Vercel?
-
-✅ Native Turborepo support (Vercel owns Turborepo)
-✅ Zero-config Next.js deployments
-✅ Preview deployments for every PR
-✅ Global edge network
-✅ Better developer experience than AWS Amplify
 
 ## 📝 License
 

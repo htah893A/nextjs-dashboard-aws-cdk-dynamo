@@ -80,7 +80,7 @@ async function refreshAccessToken(
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
-  // Required on Vercel so NextAuth trusts the Host / forwarded URL for OAuth redirects.
+  // Required so NextAuth trusts the Host / forwarded URL for OAuth redirects.
   trustHost: true,
   secret: process.env.AUTH_SECRET,
   providers: [

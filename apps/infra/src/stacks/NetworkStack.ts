@@ -79,6 +79,13 @@ export class NetworkStack extends cdk.Stack {
         allowAllOutbound: true,
         securityGroupName: 'dashboard-lambda-sg',
       }),
+
+      ecs: new ec2.SecurityGroup(this, 'EcsSecurityGroup', {
+        vpc: this.vpc,
+        description: 'Security group for ECS Fargate tasks',
+        allowAllOutbound: true,
+        securityGroupName: 'dashboard-ecs-sg',
+      }),
     };
 
     this.securityGroups.database.addIngressRule(
