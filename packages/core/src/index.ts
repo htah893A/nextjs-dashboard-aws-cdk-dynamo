@@ -6,5 +6,4 @@ export { InvoiceRepository } from './repository/invoiceRepository';
 export { RevenueRepository } from './repository/revenueRepository';
 export { DashboardRepository } from './repository/dashboardRepository';
 export { Logger } from './logger';
-export { initializePool, getPool, query, queryOne, execute, transaction, closePool } from './database';
-export type { DatabaseConfig, DbCredentials } from './database';
+export { getDocumentClient, TABLE_NAME } from './database';

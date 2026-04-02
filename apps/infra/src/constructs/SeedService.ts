@@ -1,15 +1,12 @@
 import { Construct } from 'constructs';
 import * as cdk from 'aws-cdk-lib';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodeJs from 'aws-cdk-lib/aws-lambda-nodejs';
 import { createNodeJsLambda } from '../helpers';
 
 export interface SeedServiceProps {
-  dbSecretArn: string;
-  proxyEndpoint: string;
-  securityGroup: ec2.SecurityGroup;
-  vpc: ec2.IVpc;
+  table: dynamodb.ITable;
   commonLayer?: lambda.ILayerVersion;
 }
 
@@ -19,26 +16,18 @@ export class SeedService extends Construct {
   constructor(scope: Construct, id: string, props: SeedServiceProps) {
     super(scope, id);
 
-    const { vpc, commonLayer } = props;
-
     this.seedFunction = createNodeJsLambda(this, 'SeedLambda', {
       lambdaRelPath: 'seed/index.ts',
       handler: 'handler',
-      initialPolicy: [
-        new cdk.aws_iam.PolicyStatement({
-          actions: ['secretsmanager:GetSecretValue'],
-          resources: [props.dbSecretArn],
-        }),
-      ],
+      initialPolicy: [],
       environment: {
-        DB_SECRET_ARN: props.dbSecretArn,
-        DB_HOST: props.proxyEndpoint,
+        TABLE_NAME: props.table.tableName,
       },
       timeout: 60,
-      layers: commonLayer ? [commonLayer] : undefined,
-      vpc,
-      securityGroups: [props.securityGroup],
+      layers: props.commonLayer ? [props.commonLayer] : undefined,
     });
+
+    props.table.grantReadWriteData(this.seedFunction);
 
     new cdk.CfnOutput(this, 'SeedFunctionName', {
       value: this.seedFunction.functionName,

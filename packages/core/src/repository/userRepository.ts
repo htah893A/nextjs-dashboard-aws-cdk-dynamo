@@ -1,4 +1,13 @@
-import { query, queryOne, execute } from '../database';
+import {
+  DeleteCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+} from '@aws-sdk/lib-dynamodb';
+import { randomUUID } from 'crypto';
+import { ENTITY, gsiKeys, keys, normalizeEmail } from '@dashboard-app/types/dynamo';
+import { getDocumentClient, TABLE_NAME } from '../database';
 import { DatabaseError, NotFoundError } from '../appException';
 import { Logger } from '../logger';
 
@@ -24,14 +33,38 @@ export interface UpdateUserInput {
 }
 
 export class UserRepository {
+  private db = getDocumentClient();
+
+  private async emailTakenByUser(email: string, exceptId?: string): Promise<boolean> {
+    const result = await this.db.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        IndexName: 'GSI3',
+        KeyConditionExpression: 'GSI3PK = :pk AND begins_with(GSI3SK, :prefix)',
+        ExpressionAttributeValues: {
+          ':pk': `EMAIL#${normalizeEmail(email)}`,
+          ':prefix': 'USER#',
+        },
+      }),
+    );
+    const items = result.Items ?? [];
+    if (exceptId) {
+      return items.some((i) => (i.id as string) !== exceptId);
+    }
+    return items.length > 0;
+  }
+
   async findAll(): Promise<User[]> {
     try {
-      logger.debug('Finding all users');
-      const users = await query<User>(
-        'SELECT id, name, email, password FROM users ORDER BY name ASC'
+      const result = await this.db.send(
+        new ScanCommand({
+          TableName: TABLE_NAME,
+          FilterExpression: 'entityType = :t',
+          ExpressionAttributeValues: { ':t': ENTITY.USER },
+        }),
       );
-      logger.debug('Found users', { count: users.length });
-      return users;
+      const rows = (result.Items ?? []) as User[];
+      return rows.sort((a, b) => a.name.localeCompare(b.name));
     } catch (error) {
       logger.error('Failed to find all users', error);
       throw new DatabaseError('Failed to retrieve users');
@@ -40,11 +73,15 @@ export class UserRepository {
 
   async findById(id: string): Promise<User | null> {
     try {
-      logger.debug('Finding user by ID', { id });
-      return await queryOne<User>(
-        'SELECT id, name, email, password FROM users WHERE id = $1',
-        [id]
+      const result = await this.db.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: keys.user.profile(id),
+        }),
       );
+      const item = result.Item;
+      if (!item || item.entityType !== ENTITY.USER) return null;
+      return this.toUser(item);
     } catch (error) {
       logger.error('Failed to find user by ID', error, { id });
       throw new DatabaseError('Failed to retrieve user');
@@ -53,11 +90,21 @@ export class UserRepository {
 
   async findByEmail(email: string): Promise<User | null> {
     try {
-      logger.debug('Finding user by email', { email });
-      return await queryOne<User>(
-        'SELECT id, name, email, password FROM users WHERE email = $1',
-        [email]
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          IndexName: 'GSI3',
+          KeyConditionExpression: 'GSI3PK = :pk AND begins_with(GSI3SK, :prefix)',
+          ExpressionAttributeValues: {
+            ':pk': `EMAIL#${normalizeEmail(email)}`,
+            ':prefix': 'USER#',
+          },
+          Limit: 1,
+        }),
       );
+      const item = result.Items?.[0];
+      if (!item) return null;
+      return this.toUser(item);
     } catch (error) {
       logger.error('Failed to find user by email', error, { email });
       throw new DatabaseError('Failed to retrieve user');
@@ -66,25 +113,31 @@ export class UserRepository {
 
   async create(input: CreateUserInput): Promise<User> {
     try {
-      logger.debug('Creating user', { name: input.name });
-      const user = await queryOne<User>(
-        `INSERT INTO users (name, email, password)
-         VALUES ($1, $2, $3)
-         RETURNING id, name, email, password`,
-        [input.name, input.email, input.password]
-      );
-
-      if (!user) {
-        throw new DatabaseError('Failed to create user - no data returned');
-      }
-
-      logger.info('User created successfully', { id: user.id });
-      return user;
-    } catch (error: any) {
-      if (error.code === '23505') {
+      if (await this.emailTakenByUser(input.email)) {
         logger.warn('Duplicate user creation attempt', { email: input.email });
         throw new DatabaseError('User with this email already exists');
       }
+      const id = randomUUID();
+      const item = {
+        ...keys.user.profile(id),
+        ...gsiKeys.email(input.email, 'USER', id),
+        id,
+        name: input.name,
+        email: input.email,
+        password: input.password,
+        entityType: ENTITY.USER,
+      };
+      await this.db.send(
+        new PutCommand({
+          TableName: TABLE_NAME,
+          Item: item,
+          ConditionExpression: 'attribute_not_exists(PK)',
+        }),
+      );
+      logger.info('User created successfully', { id });
+      return this.toUser(item);
+    } catch (error: unknown) {
+      if (error instanceof DatabaseError) throw error;
       logger.error('Failed to create user', error);
       throw new DatabaseError('Failed to create user');
     }
@@ -92,48 +145,35 @@ export class UserRepository {
 
   async update(id: string, input: UpdateUserInput): Promise<User> {
     try {
-      logger.debug('Updating user', { id });
+      const existing = await this.findById(id);
+      if (!existing) throw new NotFoundError('User');
 
-      const setClauses: string[] = [];
-      const values: any[] = [];
-      let paramIndex = 1;
-
-      if (input.name !== undefined) {
-        setClauses.push(`name = $${paramIndex++}`);
-        values.push(input.name);
+      const nextEmail = input.email ?? existing.email;
+      if (nextEmail !== existing.email && (await this.emailTakenByUser(nextEmail, id))) {
+        logger.warn('Duplicate user email update attempt', { email: nextEmail });
+        throw new DatabaseError('User with this email already exists');
       }
 
-      if (input.email !== undefined) {
-        setClauses.push(`email = $${paramIndex++}`);
-        values.push(input.email);
-      }
-
-      if (input.password !== undefined) {
-        setClauses.push(`password = $${paramIndex++}`);
-        values.push(input.password);
-      }
-
-      if (setClauses.length === 0) {
-        throw new DatabaseError('No fields to update');
-      }
-
-      values.push(id);
-
-      const user = await queryOne<User>(
-        `UPDATE users SET ${setClauses.join(', ')}
-         WHERE id = $${paramIndex}
-         RETURNING id, name, email, password`,
-        values
+      const item = {
+        ...keys.user.profile(id),
+        ...gsiKeys.email(nextEmail, 'USER', id),
+        id,
+        name: input.name ?? existing.name,
+        email: nextEmail,
+        password: input.password ?? existing.password,
+        entityType: ENTITY.USER,
+      };
+      await this.db.send(
+        new PutCommand({
+          TableName: TABLE_NAME,
+          Item: item,
+        }),
       );
-
-      if (!user) {
-        throw new NotFoundError('User');
-      }
-
-      logger.info('User updated successfully', { id: user.id });
-      return user;
+      logger.info('User updated successfully', { id });
+      return this.toUser(item);
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
+      if (error instanceof DatabaseError) throw error;
       logger.error('Failed to update user', error, { id });
       throw new DatabaseError('Failed to update user');
     }
@@ -141,18 +181,29 @@ export class UserRepository {
 
   async delete(id: string): Promise<void> {
     try {
-      logger.debug('Deleting user', { id });
-      const rowCount = await execute('DELETE FROM users WHERE id = $1', [id]);
+      const existing = await this.findById(id);
+      if (!existing) throw new NotFoundError('User');
 
-      if (rowCount === 0) {
-        throw new NotFoundError('User');
-      }
-
+      await this.db.send(
+        new DeleteCommand({
+          TableName: TABLE_NAME,
+          Key: keys.user.profile(id),
+        }),
+      );
       logger.info('User deleted successfully', { id });
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
       logger.error('Failed to delete user', error, { id });
       throw new DatabaseError('Failed to delete user');
     }
+  }
+
+  private toUser(item: Record<string, unknown>): User {
+    return {
+      id: item.id as string,
+      name: item.name as string,
+      email: item.email as string,
+      password: item.password as string,
+    };
   }
 }

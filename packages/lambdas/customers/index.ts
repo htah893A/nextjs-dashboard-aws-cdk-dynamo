@@ -8,24 +8,14 @@ import {
   exception,
   CustomerRepository,
   Logger,
-  initializePool,
 } from '@dashboard-app/core';
 
 const logger = new Logger('CustomerHandlers');
 
-const { DB_SECRET_ARN } = process.env;
+const { TABLE_NAME } = process.env;
 
-if (!DB_SECRET_ARN) {
-  throw new exception.MissingEnvironmentVariable('DB_SECRET_ARN');
-}
-
-let dbInitialized = false;
-
-async function ensureDbInitialized() {
-  if (!dbInitialized) {
-    await initializePool({ secretArn: DB_SECRET_ARN });
-    dbInitialized = true;
-  }
+if (!TABLE_NAME) {
+  throw new exception.MissingEnvironmentVariable('TABLE_NAME');
 }
 
 const getUsername = (event: APIGatewayProxyEvent): string => {
@@ -54,8 +44,6 @@ export const getCustomers: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get customers request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -93,8 +81,6 @@ export const getCustomerById: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get customer by ID request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -148,8 +134,6 @@ export const createCustomer: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Create customer request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -226,8 +210,6 @@ export const updateCustomer: APIGatewayProxyHandler = async function (
   try {
     logger.info('Update customer request started', { requestId });
 
-    await ensureDbInitialized();
-
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
 
@@ -295,8 +277,6 @@ export const deleteCustomer: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Delete customer request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });

@@ -8,24 +8,14 @@ import {
   exception,
   InvoiceRepository,
   Logger,
-  initializePool,
 } from '@dashboard-app/core';
 
 const logger = new Logger('InvoiceHandlers');
 
-const { DB_SECRET_ARN } = process.env;
+const { TABLE_NAME } = process.env;
 
-if (!DB_SECRET_ARN) {
-  throw new exception.MissingEnvironmentVariable('DB_SECRET_ARN');
-}
-
-let dbInitialized = false;
-
-async function ensureDbInitialized() {
-  if (!dbInitialized) {
-    await initializePool({ secretArn: DB_SECRET_ARN });
-    dbInitialized = true;
-  }
+if (!TABLE_NAME) {
+  throw new exception.MissingEnvironmentVariable('TABLE_NAME');
 }
 
 const getUsername = (event: APIGatewayProxyEvent): string => {
@@ -54,8 +44,6 @@ export const getInvoices: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get invoices request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -104,8 +92,6 @@ export const getInvoiceById: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get invoice by ID request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -159,8 +145,6 @@ export const createInvoice: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Create invoice request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -237,8 +221,6 @@ export const updateInvoice: APIGatewayProxyHandler = async function (
   try {
     logger.info('Update invoice request started', { requestId });
 
-    await ensureDbInitialized();
-
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
 
@@ -307,8 +289,6 @@ export const deleteInvoice: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Delete invoice request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });

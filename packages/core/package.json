@@ -9,16 +9,14 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@aws-sdk/client-rds-data": "^3.700.0",
-    "@aws-sdk/client-secrets-manager": "^3.700.0",
-    "@dashboard-app/types": "workspace:*",
-    "pg": "^8.13.1"
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
+    "@dashboard-app/types": "workspace:*"
   },
   "devDependencies": {
     "@dashboard-app/config-ts": "workspace:*",
     "@types/aws-lambda": "^8.10.137",
     "@types/node": "^22.10.5",
-    "@types/pg": "^8.11.10",
     "typescript": "^5.7.3"
   }
 }

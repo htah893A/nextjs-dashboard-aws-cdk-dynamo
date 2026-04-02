@@ -1,4 +1,11 @@
-import { query, queryOne, execute } from '../database';
+import {
+  DeleteCommand,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+} from '@aws-sdk/lib-dynamodb';
+import { ENTITY, keys } from '@dashboard-app/types/dynamo';
+import { getDocumentClient, TABLE_NAME } from '../database';
 import { DatabaseError, NotFoundError } from '../appException';
 import { Logger } from '../logger';
 
@@ -15,12 +22,22 @@ export interface CreateRevenueInput {
 }
 
 export class RevenueRepository {
+  private db = getDocumentClient();
+
   async findAll(): Promise<Revenue[]> {
     try {
-      logger.debug('Finding all revenue');
-      return await query<Revenue>(
-        'SELECT month, revenue FROM revenue ORDER BY month ASC'
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: 'PK = :pk',
+          ExpressionAttributeValues: { ':pk': 'REVENUE' },
+        }),
       );
+      const rows = (result.Items ?? []).map((item) => ({
+        month: (item.month as string) ?? (item.SK as string).replace(/^MONTH#/, ''),
+        revenue: item.revenue as number,
+      }));
+      return rows.sort((a, b) => a.month.localeCompare(b.month));
     } catch (error) {
       logger.error('Failed to find all revenue', error);
       throw new DatabaseError('Failed to retrieve revenue');
@@ -29,11 +46,15 @@ export class RevenueRepository {
 
   async findByMonth(month: string): Promise<Revenue | null> {
     try {
-      logger.debug('Finding revenue by month', { month });
-      return await queryOne<Revenue>(
-        'SELECT month, revenue FROM revenue WHERE month = $1',
-        [month]
+      const result = await this.db.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: keys.revenue.month(month),
+        }),
       );
+      const item = result.Item;
+      if (!item || item.entityType !== ENTITY.REVENUE) return null;
+      return { month: item.month as string, revenue: item.revenue as number };
     } catch (error) {
       logger.error('Failed to find revenue by month', error, { month });
       throw new DatabaseError('Failed to retrieve revenue');
@@ -42,22 +63,21 @@ export class RevenueRepository {
 
   async upsert(input: CreateRevenueInput): Promise<Revenue> {
     try {
-      logger.debug('Upserting revenue', { month: input.month });
-      const rev = await queryOne<Revenue>(
-        `INSERT INTO revenue (month, revenue)
-         VALUES ($1, $2)
-         ON CONFLICT (month) DO UPDATE SET revenue = $2
-         RETURNING month, revenue`,
-        [input.month, input.revenue]
+      const item = {
+        ...keys.revenue.month(input.month),
+        month: input.month,
+        revenue: input.revenue,
+        entityType: ENTITY.REVENUE,
+      };
+      await this.db.send(
+        new PutCommand({
+          TableName: TABLE_NAME,
+          Item: item,
+        }),
       );
-
-      if (!rev) {
-        throw new DatabaseError('Failed to upsert revenue - no data returned');
-      }
-
-      logger.info('Revenue upserted successfully', { month: rev.month });
-      return rev;
-    } catch (error: any) {
+      logger.info('Revenue upserted successfully', { month: input.month });
+      return { month: input.month, revenue: input.revenue };
+    } catch (error) {
       logger.error('Failed to upsert revenue', error);
       throw new DatabaseError('Failed to upsert revenue');
     }
@@ -65,13 +85,15 @@ export class RevenueRepository {
 
   async delete(month: string): Promise<void> {
     try {
-      logger.debug('Deleting revenue', { month });
-      const rowCount = await execute('DELETE FROM revenue WHERE month = $1', [month]);
+      const existing = await this.findByMonth(month);
+      if (!existing) throw new NotFoundError('Revenue');
 
-      if (rowCount === 0) {
-        throw new NotFoundError('Revenue');
-      }
-
+      await this.db.send(
+        new DeleteCommand({
+          TableName: TABLE_NAME,
+          Key: keys.revenue.month(month),
+        }),
+      );
       logger.info('Revenue deleted successfully', { month });
     } catch (error) {
       if (error instanceof NotFoundError) throw error;

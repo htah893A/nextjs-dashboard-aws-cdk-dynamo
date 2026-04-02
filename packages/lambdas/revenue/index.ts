@@ -8,24 +8,14 @@ import {
   exception,
   RevenueRepository,
   Logger,
-  initializePool,
 } from '@dashboard-app/core';
 
 const logger = new Logger('RevenueHandlers');
 
-const { DB_SECRET_ARN } = process.env;
+const { TABLE_NAME } = process.env;
 
-if (!DB_SECRET_ARN) {
-  throw new exception.MissingEnvironmentVariable('DB_SECRET_ARN');
-}
-
-let dbInitialized = false;
-
-async function ensureDbInitialized() {
-  if (!dbInitialized) {
-    await initializePool({ secretArn: DB_SECRET_ARN });
-    dbInitialized = true;
-  }
+if (!TABLE_NAME) {
+  throw new exception.MissingEnvironmentVariable('TABLE_NAME');
 }
 
 const getUsername = (event: APIGatewayProxyEvent): string => {
@@ -54,8 +44,6 @@ export const getRevenue: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get revenue request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -93,8 +81,6 @@ export const getRevenueByMonth: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Get revenue by month request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -148,8 +134,6 @@ export const upsertRevenue: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Upsert revenue request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });
@@ -215,8 +199,6 @@ export const deleteRevenue: APIGatewayProxyHandler = async function (
 
   try {
     logger.info('Delete revenue request started', { requestId });
-
-    await ensureDbInitialized();
 
     const username = getUsername(event);
     logger.info('User authenticated', { requestId, username });

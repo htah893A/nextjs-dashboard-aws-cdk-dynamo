@@ -43,11 +43,6 @@ export class NetworkStack extends cdk.Stack {
           subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
           cidrMask: 24,
         },
-        {
-          name: 'Isolated',
-          subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-          cidrMask: 24,
-        },
       ],
       natGateways: 1,
       flowLogs: {
@@ -66,33 +61,8 @@ export class NetworkStack extends cdk.Stack {
         securityGroupName: 'dashboard-api-sg',
       }),
 
-      database: new ec2.SecurityGroup(this, 'DatabaseSecurityGroup', {
-        vpc: this.vpc,
-        description: 'Security group for Aurora database',
-        allowAllOutbound: false,
-        securityGroupName: 'dashboard-db-sg',
-      }),
 
-      lambda: new ec2.SecurityGroup(this, 'LambdaSecurityGroup', {
-        vpc: this.vpc,
-        description: 'Security group for Lambda functions',
-        allowAllOutbound: true,
-        securityGroupName: 'dashboard-lambda-sg',
-      }),
-
-      ecs: new ec2.SecurityGroup(this, 'EcsSecurityGroup', {
-        vpc: this.vpc,
-        description: 'Security group for ECS Fargate tasks',
-        allowAllOutbound: true,
-        securityGroupName: 'dashboard-ecs-sg',
-      }),
     };
-
-    this.securityGroups.database.addIngressRule(
-      this.securityGroups.lambda,
-      ec2.Port.tcp(5432),
-      'Allow Lambda to access Aurora database',
-    );
 
     new ssm.StringParameter(this, 'VpcIdParameter', {
       parameterName: `${paramPrefix}/VpcId`,
@@ -104,18 +74,6 @@ export class NetworkStack extends cdk.Stack {
       parameterName: `${paramPrefix}/ApiSecurityGroupId`,
       description: 'API Security Group ID',
       stringValue: this.securityGroups.api.securityGroupId,
-    });
-
-    new ssm.StringParameter(this, 'DatabaseSecurityGroupIdParameter', {
-      parameterName: `${paramPrefix}/DatabaseSecurityGroupId`,
-      description: 'Database Security Group ID',
-      stringValue: this.securityGroups.database.securityGroupId,
-    });
-
-    new ssm.StringParameter(this, 'LambdaSecurityGroupIdParameter', {
-      parameterName: `${paramPrefix}/LambdaSecurityGroupId`,
-      description: 'Lambda Security Group ID',
-      stringValue: this.securityGroups.lambda.securityGroupId,
     });
 
     new ssm.StringParameter(this, 'LogGroupNameParameter', {

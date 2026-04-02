@@ -9,8 +9,6 @@ export const getConfig = (): IAppConfig => {
     WEB_SUBDOMAIN,
     ALARM_EMAIL,
     MONTHLY_BUDGET_LIMIT,
-    DB_NAME,
-    DB_USERNAME,
   } = process.env;
 
   if (!AWS_ACCOUNT_ID) {
@@ -25,8 +23,6 @@ export const getConfig = (): IAppConfig => {
     awsRegion: AWS_REGION,
     alarmEmail: ALARM_EMAIL,
     monthlyBudgetLimit: MONTHLY_BUDGET_LIMIT ? parseInt(MONTHLY_BUDGET_LIMIT, 10) : undefined,
-    dbName: DB_NAME || 'dashboarddb',
-    dbUsername: DB_USERNAME || 'dbadmin',
   };
 
   if (DOMAIN) {

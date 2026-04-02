@@ -7,7 +7,7 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 
 import {
   RestApiService,
@@ -23,9 +23,7 @@ import { SSM_PARAM_PREFIX } from '../utils/constants';
 export interface ApiStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   userPool: cognito.UserPool;
-  dbSecret: secretsmanager.ISecret;
-  proxyEndpoint: string;
-  securityGroup: ec2.SecurityGroup;
+  table: dynamodb.ITable;
   commonLayer: lambda.ILayerVersion;
   corsOrigins?: string[];
   logGroup?: logs.ILogGroup;
@@ -41,9 +39,6 @@ export class ApiStack extends cdk.Stack {
 
     const paramPrefix = SSM_PARAM_PREFIX;
 
-    const proxyEndpoint = props.proxyEndpoint;
-
-    // CloudWatch logging for API Gateway
     const apiGatewayCloudWatchRole = new iam.Role(
       this,
       'ApiGatewayCloudWatchRole',
@@ -61,13 +56,11 @@ export class ApiStack extends cdk.Stack {
       cloudWatchRoleArn: apiGatewayCloudWatchRole.roleArn,
     });
 
-    // REST API via construct
     this.restApiService = new RestApiService(this, 'RestApiService', {
       userPool: props.userPool,
       logGroup: props.logGroup,
     });
 
-    // Usage plan and API key
     const usagePlan = this.restApiService.restApi.addUsagePlan(
       'DefaultUsagePlan',
       {
@@ -93,13 +86,9 @@ export class ApiStack extends cdk.Stack {
       stage: this.restApiService.restApi.deploymentStage,
     });
 
-    // Service constructs
     const serviceProps = {
       restApi: this.restApiService,
-      dbSecretArn: props.dbSecret.secretArn,
-      proxyEndpoint,
-      securityGroup: props.securityGroup,
-      vpc: props.vpc,
+      table: props.table,
       commonLayer: props.commonLayer,
     };
 
@@ -110,14 +99,10 @@ export class ApiStack extends cdk.Stack {
     const dashboardService = new DashboardService(this, 'DashboardService', serviceProps);
 
     new SeedService(this, 'SeedService', {
-      dbSecretArn: props.dbSecret.secretArn,
-      proxyEndpoint,
-      securityGroup: props.securityGroup,
-      vpc: props.vpc,
+      table: props.table,
       commonLayer: props.commonLayer,
     });
 
-    // SSM parameters
     new ssm.StringParameter(this, 'ApiEndpointParameter', {
       parameterName: `${paramPrefix}/ApiEndpoint`,
       description: 'API Gateway endpoint URL',
@@ -142,7 +127,6 @@ export class ApiStack extends cdk.Stack {
       exportName: `${this.stackName}-ApiEndpoint`,
     });
 
-    // Export Lambda function names for direct invocation from Next.js Server Components
     this.lambdaFunctionNames = {
       GET_REVENUE: revenueService.lambdaFunctions[0].functionName,
       GET_LATEST_INVOICES: dashboardService.lambdaFunctions[0].functionName,
@@ -154,12 +138,11 @@ export class ApiStack extends cdk.Stack {
       GET_FILTERED_CUSTOMERS: dashboardService.lambdaFunctions[4].functionName,
     };
 
-    // Collect read Lambda ARNs for direct invocation IAM grants
     this.readLambdaArns = [
       ...revenueService.lambdaFunctions.map(fn => fn.functionArn),
       ...dashboardService.lambdaFunctions.map(fn => fn.functionArn),
       ...customerService.lambdaFunctions.map(fn => fn.functionArn),
-      invoiceService.lambdaFunctions[2].functionArn, // GetInvoiceById
+      invoiceService.lambdaFunctions[2].functionArn,
     ];
 
     for (const [key, value] of Object.entries(this.lambdaFunctionNames)) {

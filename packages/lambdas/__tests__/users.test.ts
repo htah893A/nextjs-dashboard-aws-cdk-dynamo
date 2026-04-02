@@ -1,32 +1,36 @@
+jest.mock('@dashboard-app/core', () => ({
+  gateway: {
+    createSuccessJsonResponse: jest.fn(),
+    createErrorJsonResponse: jest.fn(),
+  },
+  exception: {
+    MissingEnvironmentVariable: class extends Error {
+      constructor(name: string) {
+        super(name);
+        this.name = 'MissingEnvironmentVariable';
+      }
+    },
+    UnauthorizedError: class extends Error {},
+    NotFoundError: class extends Error {},
+    MissingBodyData: class extends Error {},
+    MissingParameters: class extends Error {},
+    InvalidJsonError: class extends Error {},
+  },
+  UserRepository: jest.fn(),
+  Logger: jest.fn().mockImplementation(() => ({
+    info: jest.fn(),
+    error: jest.fn(),
+    warn: jest.fn(),
+  })),
+}));
+
 import { getUserById } from '../users';
-import type { APIGatewayProxyEvent, Context } from 'aws-lambda';
 
 describe('User Lambda Handlers', () => {
-  const mockEvent = {
-    pathParameters: {
-      id: 'test-user-id',
-    },
-    requestContext: {
-      authorizer: {
-        claims: {
-          'cognito:username': 'testuser',
-          email: 'test@example.com',
-        },
-      },
-    },
-    headers: {
-      origin: 'http://localhost:3000',
-    },
-  } as unknown as APIGatewayProxyEvent;
-
-  const mockContext = {
-    awsRequestId: 'test-request-id',
-  } as Context;
-
   it('should be defined', () => {
     expect(getUserById).toBeDefined();
   });
 
-  // Note: Actual tests would require mocking the database
+  // Note: Actual tests would require mocking DynamoDB
   // This is just a placeholder to ensure the test setup works
 });

@@ -1,6 +1,15 @@
-import { query, queryOne, execute } from '../database';
+import {
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+} from '@aws-sdk/lib-dynamodb';
+import type { TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
+import { randomUUID } from 'crypto';
+import { ENTITY, gsiKeys, keys } from '@dashboard-app/types/dynamo';
+import { getDocumentClient, TABLE_NAME } from '../database';
 import { DatabaseError, NotFoundError } from '../appException';
 import { Logger } from '../logger';
+import { CustomerRepository } from './customerRepository';
 
 const logger = new Logger('InvoiceRepository');
 
@@ -26,15 +35,33 @@ export interface UpdateInvoiceInput {
   date?: string;
 }
 
+type InvoiceStatus = 'paid' | 'pending';
+
 export class InvoiceRepository {
+  private db = getDocumentClient();
+
+  private toInvoice(item: Record<string, unknown>): Invoice {
+    return {
+      id: item.id as string,
+      customer_id: item.customer_id as string,
+      amount: item.amount as number,
+      status: item.status as string,
+      date: item.date as string,
+    };
+  }
+
   async findAll(): Promise<Invoice[]> {
     try {
-      logger.debug('Finding all invoices');
-      const invoices = await query<Invoice>(
-        'SELECT id, customer_id, amount, status, date FROM invoices ORDER BY date DESC'
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          IndexName: 'GSI2',
+          KeyConditionExpression: 'GSI2PK = :pk',
+          ExpressionAttributeValues: { ':pk': 'INVOICE' },
+          ScanIndexForward: false,
+        }),
       );
-      logger.debug('Found invoices', { count: invoices.length });
-      return invoices;
+      return (result.Items ?? []).map((item) => this.toInvoice(item));
     } catch (error) {
       logger.error('Failed to find all invoices', error);
       throw new DatabaseError('Failed to retrieve invoices');
@@ -43,11 +70,15 @@ export class InvoiceRepository {
 
   async findById(id: string): Promise<Invoice | null> {
     try {
-      logger.debug('Finding invoice by ID', { id });
-      return await queryOne<Invoice>(
-        'SELECT id, customer_id, amount, status, date FROM invoices WHERE id = $1',
-        [id]
+      const result = await this.db.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: keys.invoice.metadata(id),
+        }),
       );
+      const item = result.Item;
+      if (!item || item.entityType !== ENTITY.INVOICE) return null;
+      return this.toInvoice(item);
     } catch (error) {
       logger.error('Failed to find invoice by ID', error, { id });
       throw new DatabaseError('Failed to retrieve invoice');
@@ -56,11 +87,25 @@ export class InvoiceRepository {
 
   async findByCustomerId(customerId: string): Promise<Invoice[]> {
     try {
-      logger.debug('Finding invoices by customer ID', { customerId });
-      return await query<Invoice>(
-        'SELECT id, customer_id, amount, status, date FROM invoices WHERE customer_id = $1 ORDER BY date DESC',
-        [customerId]
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+          ExpressionAttributeValues: {
+            ':pk': `CUSTOMER#${customerId}`,
+            ':prefix': 'INVOICE#',
+          },
+          ScanIndexForward: false,
+        }),
       );
+      const rows = (result.Items ?? []).map((item) => ({
+        id: item.invoiceId as string,
+        customer_id: item.customerId as string,
+        amount: item.amount as number,
+        status: item.status as string,
+        date: item.date as string,
+      }));
+      return rows.sort((a, b) => b.date.localeCompare(a.date));
     } catch (error) {
       logger.error('Failed to find invoices by customer ID', error, { customerId });
       throw new DatabaseError('Failed to retrieve invoices');
@@ -69,11 +114,16 @@ export class InvoiceRepository {
 
   async findByStatus(status: string): Promise<Invoice[]> {
     try {
-      logger.debug('Finding invoices by status', { status });
-      return await query<Invoice>(
-        'SELECT id, customer_id, amount, status, date FROM invoices WHERE status = $1 ORDER BY date DESC',
-        [status]
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          IndexName: 'GSI1',
+          KeyConditionExpression: 'GSI1PK = :pk',
+          ExpressionAttributeValues: { ':pk': `STATUS#${status}` },
+          ScanIndexForward: false,
+        }),
       );
+      return (result.Items ?? []).map((item) => this.toInvoice(item));
     } catch (error) {
       logger.error('Failed to find invoices by status', error, { status });
       throw new DatabaseError('Failed to retrieve invoices');
@@ -82,21 +132,73 @@ export class InvoiceRepository {
 
   async create(input: CreateInvoiceInput): Promise<Invoice> {
     try {
-      logger.debug('Creating invoice', { customer_id: input.customer_id });
-      const invoice = await queryOne<Invoice>(
-        `INSERT INTO invoices (customer_id, amount, status, date)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, customer_id, amount, status, date`,
-        [input.customer_id, input.amount, input.status, input.date]
-      );
-
-      if (!invoice) {
-        throw new DatabaseError('Failed to create invoice - no data returned');
+      const customers = new CustomerRepository();
+      const customer = await customers.findById(input.customer_id);
+      if (!customer) {
+        throw new DatabaseError('Customer not found');
       }
 
-      logger.info('Invoice created successfully', { id: invoice.id });
-      return invoice;
-    } catch (error: any) {
+      const id = randomUUID();
+      const status = input.status as InvoiceStatus;
+      const metadataItem = {
+        ...keys.invoice.metadata(id),
+        ...gsiKeys.latestInvoices(input.date, id),
+        ...gsiKeys.byStatus(status, input.date, id),
+        id,
+        customer_id: input.customer_id,
+        date: input.date,
+        amount: input.amount,
+        status: input.status,
+        entityType: ENTITY.INVOICE,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        image_url: customer.image_url,
+      };
+      const refItem = {
+        ...keys.customer.invoice(input.customer_id, input.date, id),
+        invoiceId: id,
+        customerId: input.customer_id,
+        amount: input.amount,
+        status: input.status,
+        date: input.date,
+        entityType: ENTITY.INVOICE_REF,
+      };
+
+      const paidAdd = status === 'paid' ? input.amount : 0;
+      const pendingAdd = status === 'pending' ? input.amount : 0;
+
+      await this.db.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: TABLE_NAME,
+                Item: metadataItem,
+                ConditionExpression: 'attribute_not_exists(PK)',
+              },
+            },
+            { Put: { TableName: TABLE_NAME, Item: refItem } },
+            {
+              Update: {
+                TableName: TABLE_NAME,
+                Key: keys.stats,
+                UpdateExpression:
+                  'ADD totalInvoices :one, paidAmount :padd, pendingAmount :qadd',
+                ExpressionAttributeValues: {
+                  ':one': 1,
+                  ':padd': paidAdd,
+                  ':qadd': pendingAdd,
+                },
+              },
+            },
+          ],
+        }),
+      );
+
+      logger.info('Invoice created successfully', { id });
+      return this.toInvoice(metadataItem);
+    } catch (error: unknown) {
+      if (error instanceof DatabaseError) throw error;
       logger.error('Failed to create invoice', error);
       throw new DatabaseError('Failed to create invoice');
     }
@@ -104,53 +206,94 @@ export class InvoiceRepository {
 
   async update(id: string, input: UpdateInvoiceInput): Promise<Invoice> {
     try {
-      logger.debug('Updating invoice', { id });
+      const existing = await this.findById(id);
+      if (!existing) throw new NotFoundError('Invoice');
 
-      const setClauses: string[] = [];
-      const values: any[] = [];
-      let paramIndex = 1;
+      const merged = {
+        customer_id: input.customer_id ?? existing.customer_id,
+        amount: input.amount ?? existing.amount,
+        status: (input.status ?? existing.status) as InvoiceStatus,
+        date: input.date ?? existing.date,
+      };
 
-      if (input.customer_id !== undefined) {
-        setClauses.push(`customer_id = $${paramIndex++}`);
-        values.push(input.customer_id);
+      const customers = new CustomerRepository();
+      const customer = await customers.findById(merged.customer_id);
+      if (!customer) {
+        throw new DatabaseError('Customer not found');
       }
 
-      if (input.amount !== undefined) {
-        setClauses.push(`amount = $${paramIndex++}`);
-        values.push(input.amount);
+      const oldStatus = existing.status as InvoiceStatus;
+      const oldAmount = existing.amount;
+      const oldDate = existing.date;
+      const oldCust = existing.customer_id;
+
+      const oldPaid = oldStatus === 'paid' ? oldAmount : 0;
+      const oldPending = oldStatus === 'pending' ? oldAmount : 0;
+      const newPaid = merged.status === 'paid' ? merged.amount : 0;
+      const newPending = merged.status === 'pending' ? merged.amount : 0;
+      const dPaid = newPaid - oldPaid;
+      const dPending = newPending - oldPending;
+
+      const metadataItem = {
+        ...keys.invoice.metadata(id),
+        ...gsiKeys.latestInvoices(merged.date, id),
+        ...gsiKeys.byStatus(merged.status, merged.date, id),
+        id,
+        customer_id: merged.customer_id,
+        date: merged.date,
+        amount: merged.amount,
+        status: merged.status,
+        entityType: ENTITY.INVOICE,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        image_url: customer.image_url,
+      };
+
+      const refItem = {
+        ...keys.customer.invoice(merged.customer_id, merged.date, id),
+        invoiceId: id,
+        customerId: merged.customer_id,
+        amount: merged.amount,
+        status: merged.status,
+        date: merged.date,
+        entityType: ENTITY.INVOICE_REF,
+      };
+
+      const transactItems: NonNullable<TransactWriteCommandInput['TransactItems']> = [];
+
+      if (oldDate !== merged.date || oldCust !== merged.customer_id) {
+        transactItems.push({
+          Delete: {
+            TableName: TABLE_NAME,
+            Key: keys.customer.invoice(oldCust, oldDate, id),
+          },
+        });
       }
 
-      if (input.status !== undefined) {
-        setClauses.push(`status = $${paramIndex++}`);
-        values.push(input.status);
+      transactItems.push({ Put: { TableName: TABLE_NAME, Item: refItem } });
+      transactItems.push({ Put: { TableName: TABLE_NAME, Item: metadataItem } });
+
+      if (dPaid !== 0 || dPending !== 0) {
+        transactItems.push({
+          Update: {
+            TableName: TABLE_NAME,
+            Key: keys.stats,
+            UpdateExpression: 'ADD paidAmount :dp, pendingAmount :dq',
+            ExpressionAttributeValues: {
+              ':dp': dPaid,
+              ':dq': dPending,
+            },
+          },
+        });
       }
 
-      if (input.date !== undefined) {
-        setClauses.push(`date = $${paramIndex++}`);
-        values.push(input.date);
-      }
+      await this.db.send(new TransactWriteCommand({ TransactItems: transactItems }));
 
-      if (setClauses.length === 0) {
-        throw new DatabaseError('No fields to update');
-      }
-
-      values.push(id);
-
-      const invoice = await queryOne<Invoice>(
-        `UPDATE invoices SET ${setClauses.join(', ')}
-         WHERE id = $${paramIndex}
-         RETURNING id, customer_id, amount, status, date`,
-        values
-      );
-
-      if (!invoice) {
-        throw new NotFoundError('Invoice');
-      }
-
-      logger.info('Invoice updated successfully', { id: invoice.id });
-      return invoice;
+      logger.info('Invoice updated successfully', { id });
+      return this.toInvoice(metadataItem);
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
+      if (error instanceof DatabaseError) throw error;
       logger.error('Failed to update invoice', error, { id });
       throw new DatabaseError('Failed to update invoice');
     }
@@ -158,12 +301,44 @@ export class InvoiceRepository {
 
   async delete(id: string): Promise<void> {
     try {
-      logger.debug('Deleting invoice', { id });
-      const rowCount = await execute('DELETE FROM invoices WHERE id = $1', [id]);
+      const existing = await this.findById(id);
+      if (!existing) throw new NotFoundError('Invoice');
 
-      if (rowCount === 0) {
-        throw new NotFoundError('Invoice');
-      }
+      const status = existing.status as InvoiceStatus;
+      const paidSub = status === 'paid' ? -existing.amount : 0;
+      const pendingSub = status === 'pending' ? -existing.amount : 0;
+
+      await this.db.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Delete: {
+                TableName: TABLE_NAME,
+                Key: keys.invoice.metadata(id),
+              },
+            },
+            {
+              Delete: {
+                TableName: TABLE_NAME,
+                Key: keys.customer.invoice(existing.customer_id, existing.date, id),
+              },
+            },
+            {
+              Update: {
+                TableName: TABLE_NAME,
+                Key: keys.stats,
+                UpdateExpression:
+                  'ADD totalInvoices :neg, paidAmount :ps, pendingAmount :qs',
+                ExpressionAttributeValues: {
+                  ':neg': -1,
+                  ':ps': paidSub,
+                  ':qs': pendingSub,
+                },
+              },
+            },
+          ],
+        }),
+      );
 
       logger.info('Invoice deleted successfully', { id });
     } catch (error) {

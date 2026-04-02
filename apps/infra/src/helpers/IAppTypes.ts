@@ -1,5 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import { RestApiService } from '../constructs/RestApiService';
@@ -12,16 +12,11 @@ export type IAppConfig = {
   webSubdomain?: string;
   alarmEmail?: string;
   monthlyBudgetLimit?: number;
-  dbName?: string;
-  dbUsername?: string;
 };
 
 export interface IServiceProps extends cdk.StackProps {
   restApi: RestApiService;
-  dbSecretArn: string;
-  proxyEndpoint: string;
-  securityGroup: ec2.SecurityGroup;
-  vpc: ec2.IVpc;
+  table: dynamodb.ITable;
   commonLayer?: lambda.ILayerVersion;
 }
 

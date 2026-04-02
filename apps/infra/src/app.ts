@@ -6,7 +6,7 @@ import { NetworkStack } from './stacks/NetworkStack';
 import { CognitoStack } from './stacks/CognitoStack';
 import { DatabaseStack } from './stacks/DatabaseStack';
 import { ApiStack } from './stacks/ApiStack';
-import { EcsStack } from './stacks/EcsStack';
+import { AppRunnerStack } from './stacks/AppRunnerStack';
 import { getConfig } from './helpers/getConfig';
 
 const config = getConfig();
@@ -47,38 +47,28 @@ const cognitoStack = new CognitoStack(app, 'DashboardCognitoStack', {
 
 const databaseStack = new DatabaseStack(app, 'DashboardDatabaseStack', {
   env,
-  vpc: networkStack.vpc,
-  lambdaSecurityGroup: networkStack.securityGroups.lambda,
-  dbName: config.dbName || 'dashboarddb',
-  dbUsername: config.dbUsername || 'dbadmin',
-  description: 'Database infrastructure for Dashboard Application',
+  description: 'DynamoDB for Dashboard Application',
 });
 
 const apiStack = new ApiStack(app, 'DashboardApiStack', {
   env,
   vpc: networkStack.vpc,
   userPool: cognitoStack.userPool,
-  dbSecret: databaseStack.secret,
-  proxyEndpoint: databaseStack.proxyEndpoint,
-  securityGroup: networkStack.securityGroups.lambda,
+  table: databaseStack.table,
   commonLayer: sharedResourcesStack.commonLayer,
   logGroup: networkStack.logGroup,
   corsOrigins: ['http://localhost:3000'],
   description: 'API Gateway for Dashboard Application',
 });
 
-databaseStack.addDependency(networkStack);
-databaseStack.addDependency(sharedResourcesStack);
-
 apiStack.addDependency(networkStack);
 apiStack.addDependency(cognitoStack);
 apiStack.addDependency(databaseStack);
 apiStack.addDependency(sharedResourcesStack);
 
-const ecsStack = new EcsStack(app, 'DashboardEcsStack', {
+const appRunnerStack = new AppRunnerStack(app, 'DashboardAppRunnerStack', {
   env,
-  description: 'ECS Fargate hosting for Next.js Dashboard',
-  vpc: networkStack.vpc,
+  description: 'App Runner hosting for Next.js Dashboard',
   readLambdaArns: apiStack.readLambdaArns,
   cognitoUserPoolId: cognitoStack.userPool.userPoolId,
   oauthClientId: cognitoStack.oauthClient.userPoolClientId,
@@ -86,13 +76,10 @@ const ecsStack = new EcsStack(app, 'DashboardEcsStack', {
   apiEndpoint: apiStack.restApiService.restApi.url,
   lambdaFunctionNames: apiStack.lambdaFunctionNames,
   domainName: process.env.WEB_DOMAIN || 'dashboard.testapps24.com',
-  hostedZoneId: process.env.HOSTED_ZONE_ID || 'Z02399901OAZZ6ALVER07',
-  zoneName: process.env.ZONE_NAME || 'testapps24.com',
 });
 
-ecsStack.addDependency(networkStack);
-ecsStack.addDependency(apiStack);
-ecsStack.addDependency(cognitoStack);
+appRunnerStack.addDependency(apiStack);
+appRunnerStack.addDependency(cognitoStack);
 
 cdk.Tags.of(app).add('Project', 'DashboardApp');
 cdk.Tags.of(app).add('ManagedBy', 'AWS-CDK');

@@ -3,4 +3,4 @@ export { NetworkStack } from './NetworkStack';
 export { CognitoStack } from './CognitoStack';
 export { DatabaseStack } from './DatabaseStack';
 export { ApiStack } from './ApiStack';
-export { EcsStack } from './EcsStack';
+export { AppRunnerStack } from './AppRunnerStack';

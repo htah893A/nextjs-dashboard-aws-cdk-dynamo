@@ -8,24 +8,14 @@ import {
   exception,
   DashboardRepository,
   Logger,
-  initializePool,
 } from '@dashboard-app/core';
 
 const logger = new Logger('DashboardHandlers');
 
-const { DB_SECRET_ARN } = process.env;
+const { TABLE_NAME } = process.env;
 
-if (!DB_SECRET_ARN) {
-  throw new exception.MissingEnvironmentVariable('DB_SECRET_ARN');
-}
-
-let dbInitialized = false;
-
-async function ensureDbInitialized() {
-  if (!dbInitialized) {
-    await initializePool({ secretArn: DB_SECRET_ARN });
-    dbInitialized = true;
-  }
+if (!TABLE_NAME) {
+  throw new exception.MissingEnvironmentVariable('TABLE_NAME');
 }
 
 const getUsername = (event: APIGatewayProxyEvent): string => {
@@ -43,7 +33,6 @@ export const getLatestInvoices: APIGatewayProxyHandler = async (event, context) 
   const requestId = context.awsRequestId;
   const origin = getOrigin(event);
   try {
-    await ensureDbInitialized();
     getUsername(event);
     const repo = new DashboardRepository();
     const data = await repo.getLatestInvoices();
@@ -60,7 +49,6 @@ export const getCardData: APIGatewayProxyHandler = async (event, context) => {
   const requestId = context.awsRequestId;
   const origin = getOrigin(event);
   try {
-    await ensureDbInitialized();
     getUsername(event);
     const repo = new DashboardRepository();
     const data = await repo.getCardData();
@@ -77,7 +65,6 @@ export const getFilteredInvoices: APIGatewayProxyHandler = async (event, context
   const requestId = context.awsRequestId;
   const origin = getOrigin(event);
   try {
-    await ensureDbInitialized();
     getUsername(event);
     const query = event.queryStringParameters?.query || '';
     const page = parseInt(event.queryStringParameters?.page || '1');
@@ -96,7 +83,6 @@ export const getInvoicesPages: APIGatewayProxyHandler = async (event, context) =
   const requestId = context.awsRequestId;
   const origin = getOrigin(event);
   try {
-    await ensureDbInitialized();
     getUsername(event);
     const query = event.queryStringParameters?.query || '';
     const repo = new DashboardRepository();
@@ -114,7 +100,6 @@ export const getFilteredCustomers: APIGatewayProxyHandler = async (event, contex
   const requestId = context.awsRequestId;
   const origin = getOrigin(event);
   try {
-    await ensureDbInitialized();
     getUsername(event);
     const query = event.queryStringParameters?.query || '';
     const repo = new DashboardRepository();

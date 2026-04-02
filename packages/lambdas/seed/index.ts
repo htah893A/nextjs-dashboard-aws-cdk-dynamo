@@ -1,17 +1,13 @@
 import type { Handler } from 'aws-lambda';
-import {
-  exception,
-  Logger,
-  initializePool,
-  transaction,
-} from '@dashboard-app/core';
+import { BatchWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { exception, Logger, getDocumentClient, TABLE_NAME } from '@dashboard-app/core';
+import { ENTITY, gsiKeys, keys } from '@dashboard-app/types/dynamo';
 import * as bcrypt from 'bcryptjs';
 
 const logger = new Logger('SeedHandler');
 
-const { DB_SECRET_ARN } = process.env;
-if (!DB_SECRET_ARN) {
-  throw new exception.MissingEnvironmentVariable('DB_SECRET_ARN');
+if (!process.env.TABLE_NAME) {
+  throw new exception.MissingEnvironmentVariable('TABLE_NAME');
 }
 
 const users = [
@@ -24,12 +20,58 @@ const users = [
 ];
 
 const customers = [
-  { id: 'd6e15727-9fe1-4961-8c5b-ea44a9bd81aa', name: 'Evil Rabbit', email: 'evil@rabbit.com', image_url: '/customers/evil-rabbit.png' },
-  { id: '3958dc9e-712f-4377-85e9-fec4b6a6442a', name: 'Delba de Oliveira', email: 'delba@oliveira.com', image_url: '/customers/delba-de-oliveira.png' },
-  { id: '3958dc9e-742f-4377-85e9-fec4b6a6442a', name: 'Lee Robinson', email: 'lee@robinson.com', image_url: '/customers/lee-robinson.png' },
-  { id: '76d65c26-f784-44a2-ac19-586678f7c2f2', name: 'Michael Novotny', email: 'michael@novotny.com', image_url: '/customers/michael-novotny.png' },
-  { id: 'CC27C14A-0ACF-4F4A-A6C9-D45682C144B9', name: 'Amy Burns', email: 'amy@burns.com', image_url: '/customers/amy-burns.png' },
-  { id: '13D07535-C59E-4157-A011-F8D2EF4E0CBB', name: 'Balazs Orban', email: 'balazs@orban.com', image_url: '/customers/balazs-orban.png' },
+  {
+    id: 'd6e15727-9fe1-4961-8c5b-ea44a9bd81aa',
+    name: 'Evil Rabbit',
+    email: 'evil@rabbit.com',
+    image_url: '/customers/evil-rabbit.png',
+  },
+  {
+    id: '3958dc9e-712f-4377-85e9-fec4b6a6442a',
+    name: 'Delba de Oliveira',
+    email: 'delba@oliveira.com',
+    image_url: '/customers/delba-de-oliveira.png',
+  },
+  {
+    id: '3958dc9e-742f-4377-85e9-fec4b6a6442a',
+    name: 'Lee Robinson',
+    email: 'lee@robinson.com',
+    image_url: '/customers/lee-robinson.png',
+  },
+  {
+    id: '76d65c26-f784-44a2-ac19-586678f7c2f2',
+    name: 'Michael Novotny',
+    email: 'michael@novotny.com',
+    image_url: '/customers/michael-novotny.png',
+  },
+  {
+    id: 'CC27C14A-0ACF-4F4A-A6C9-D45682C144B9',
+    name: 'Amy Burns',
+    email: 'amy@burns.com',
+    image_url: '/customers/amy-burns.png',
+  },
+  {
+    id: '13D07535-C59E-4157-A011-F8D2EF4E0CBB',
+    name: 'Balazs Orban',
+    email: 'balazs@orban.com',
+    image_url: '/customers/balazs-orban.png',
+  },
+];
+
+const invoiceIds = [
+  'a1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000002',
+  'a1000000-0000-4000-8000-000000000003',
+  'a1000000-0000-4000-8000-000000000004',
+  'a1000000-0000-4000-8000-000000000005',
+  'a1000000-0000-4000-8000-000000000006',
+  'a1000000-0000-4000-8000-000000000007',
+  'a1000000-0000-4000-8000-000000000008',
+  'a1000000-0000-4000-8000-000000000009',
+  'a1000000-0000-4000-8000-00000000000a',
+  'a1000000-0000-4000-8000-00000000000b',
+  'a1000000-0000-4000-8000-00000000000c',
+  'a1000000-0000-4000-8000-00000000000d',
 ];
 
 const invoices = [
@@ -49,87 +91,132 @@ const invoices = [
 ];
 
 const revenue = [
-  { month: 'Jan', revenue: 2000 }, { month: 'Feb', revenue: 1800 },
-  { month: 'Mar', revenue: 2200 }, { month: 'Apr', revenue: 2500 },
-  { month: 'May', revenue: 2300 }, { month: 'Jun', revenue: 3200 },
-  { month: 'Jul', revenue: 3500 }, { month: 'Aug', revenue: 3700 },
-  { month: 'Sep', revenue: 2500 }, { month: 'Oct', revenue: 2800 },
-  { month: 'Nov', revenue: 3000 }, { month: 'Dec', revenue: 4800 },
+  { month: 'Jan', revenue: 2000 },
+  { month: 'Feb', revenue: 1800 },
+  { month: 'Mar', revenue: 2200 },
+  { month: 'Apr', revenue: 2500 },
+  { month: 'May', revenue: 2300 },
+  { month: 'Jun', revenue: 3200 },
+  { month: 'Jul', revenue: 3500 },
+  { month: 'Aug', revenue: 3700 },
+  { month: 'Sep', revenue: 2500 },
+  { month: 'Oct', revenue: 2800 },
+  { month: 'Nov', revenue: 3000 },
+  { month: 'Dec', revenue: 4800 },
 ];
 
+function customerById(id: string) {
+  const c = customers.find((x) => x.id === id);
+  if (!c) throw new Error(`Missing customer ${id}`);
+  return c;
+}
+
+async function batchPutItems(items: Record<string, unknown>[]) {
+  const db = getDocumentClient();
+  const table = TABLE_NAME;
+  const chunkSize = 25;
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    await db.send(
+      new BatchWriteCommand({
+        RequestItems: {
+          [table]: chunk.map((Item) => ({ PutRequest: { Item } })),
+        },
+      }),
+    );
+  }
+}
+
 export const handler: Handler = async () => {
-  logger.info('Starting database seed');
+  logger.info('Starting DynamoDB seed');
 
-  await initializePool({ secretArn: DB_SECRET_ARN });
+  let paidAmount = 0;
+  let pendingAmount = 0;
+  for (let i = 0; i < invoices.length; i++) {
+    const inv = invoices[i];
+    if (inv.status === 'paid') paidAmount += inv.amount;
+    else pendingAmount += inv.amount;
+  }
 
-  await transaction(async (client) => {
-    await client.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+  const statsItem = {
+    ...keys.stats,
+    entityType: ENTITY.STATS,
+    totalInvoices: invoices.length,
+    totalCustomers: customers.length,
+    paidAmount,
+    pendingAmount,
+  };
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        email TEXT NOT NULL UNIQUE,
-        password TEXT NOT NULL
-      )
-    `);
+  const userItems: Record<string, unknown>[] = [];
+  for (const u of users) {
+    const hashedPassword = await bcrypt.hash(u.password, 10);
+    userItems.push({
+      ...keys.user.profile(u.id),
+      ...gsiKeys.email(u.email, 'USER', u.id),
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      password: hashedPassword,
+      entityType: ENTITY.USER,
+    });
+  }
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS customers (
-        id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        email VARCHAR(255) NOT NULL,
-        image_url VARCHAR(255) NOT NULL
-      )
-    `);
+  const customerItems: Record<string, unknown>[] = [];
+  for (const c of customers) {
+    customerItems.push({
+      ...keys.customer.profile(c.id),
+      ...gsiKeys.email(c.email, 'CUSTOMER', c.id),
+      id: c.id,
+      name: c.name,
+      email: c.email,
+      image_url: c.image_url,
+      entityType: ENTITY.CUSTOMER,
+    });
+  }
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS invoices (
-        id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-        customer_id UUID NOT NULL,
-        amount INT NOT NULL,
-        status VARCHAR(255) NOT NULL,
-        date DATE NOT NULL
-      )
-    `);
+  const revenueItems = revenue.map((r) => ({
+    ...keys.revenue.month(r.month),
+    month: r.month,
+    revenue: r.revenue,
+    entityType: ENTITY.REVENUE,
+  }));
 
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS revenue (
-        month VARCHAR(4) NOT NULL UNIQUE,
-        revenue INT NOT NULL
-      )
-    `);
+  const invoiceItems: Record<string, unknown>[] = [];
+  for (let i = 0; i < invoices.length; i++) {
+    const inv = invoices[i];
+    const id = invoiceIds[i];
+    const cust = customerById(inv.customer_id);
+    const status = inv.status as 'paid' | 'pending';
+    invoiceItems.push(
+      {
+        ...keys.invoice.metadata(id),
+        ...gsiKeys.latestInvoices(inv.date, id),
+        ...gsiKeys.byStatus(status, inv.date, id),
+        id,
+        customer_id: inv.customer_id,
+        date: inv.date,
+        amount: inv.amount,
+        status: inv.status,
+        entityType: ENTITY.INVOICE,
+        customerName: cust.name,
+        customerEmail: cust.email,
+        image_url: cust.image_url,
+      },
+      {
+        ...keys.customer.invoice(inv.customer_id, inv.date, id),
+        invoiceId: id,
+        customerId: inv.customer_id,
+        amount: inv.amount,
+        status: inv.status,
+        date: inv.date,
+        entityType: ENTITY.INVOICE_REF,
+      },
+    );
+  }
 
-    for (const user of users) {
-      const hashedPassword = await bcrypt.hash(user.password, 10);
-      await client.query(
-        `INSERT INTO users (id, name, email, password) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
-        [user.id, user.name, user.email, hashedPassword],
-      );
-    }
+  const allItems = [statsItem, ...userItems, ...customerItems, ...revenueItems, ...invoiceItems];
+  await batchPutItems(allItems);
 
-    for (const c of customers) {
-      await client.query(
-        `INSERT INTO customers (id, name, email, image_url) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
-        [c.id, c.name, c.email, c.image_url],
-      );
-    }
-
-    for (const inv of invoices) {
-      await client.query(
-        `INSERT INTO invoices (customer_id, amount, status, date) VALUES ($1, $2, $3, $4)`,
-        [inv.customer_id, inv.amount, inv.status, inv.date],
-      );
-    }
-
-    for (const rev of revenue) {
-      await client.query(
-        `INSERT INTO revenue (month, revenue) VALUES ($1, $2) ON CONFLICT (month) DO NOTHING`,
-        [rev.month, rev.revenue],
-      );
-    }
-  });
-
-  logger.info('Database seeded successfully');
+  logger.info('DynamoDB seeded successfully');
   return { statusCode: 200, body: 'Database seeded successfully' };
 };

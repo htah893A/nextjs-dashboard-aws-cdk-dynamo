@@ -1,6 +1,10 @@
-import { query, queryOne } from '../database';
+import { GetCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { ENTITY, keys } from '@dashboard-app/types/dynamo';
+import { getDocumentClient, TABLE_NAME } from '../database';
 import { DatabaseError } from '../appException';
 import { Logger } from '../logger';
+import { InvoiceRepository } from './invoiceRepository';
+import { CustomerRepository } from './customerRepository';
 
 const logger = new Logger('DashboardRepository');
 
@@ -41,16 +45,27 @@ export interface CustomerWithInvoices {
 }
 
 export class DashboardRepository {
+  private db = getDocumentClient();
+
   async getLatestInvoices(limit = 5): Promise<LatestInvoice[]> {
     try {
-      return await query<LatestInvoice>(
-        `SELECT invoices.id, invoices.amount, customers.name, customers.image_url, customers.email
-         FROM invoices
-         JOIN customers ON invoices.customer_id = customers.id
-         ORDER BY invoices.date DESC
-         LIMIT $1`,
-        [limit],
+      const result = await this.db.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          IndexName: 'GSI2',
+          KeyConditionExpression: 'GSI2PK = :pk',
+          ExpressionAttributeValues: { ':pk': 'INVOICE' },
+          ScanIndexForward: false,
+          Limit: limit,
+        }),
       );
+      return (result.Items ?? []).map((item) => ({
+        id: item.id as string,
+        name: item.customerName as string,
+        image_url: item.image_url as string,
+        email: item.customerEmail as string,
+        amount: item.amount as number,
+      }));
     } catch (error) {
       logger.error('Failed to fetch latest invoices', error);
       throw new DatabaseError('Failed to fetch latest invoices');
@@ -59,22 +74,18 @@ export class DashboardRepository {
 
   async getCardData(): Promise<CardData> {
     try {
-      const [invoiceCount, customerCount, invoiceStatus] = await Promise.all([
-        queryOne<{ count: string }>('SELECT COUNT(*) FROM invoices'),
-        queryOne<{ count: string }>('SELECT COUNT(*) FROM customers'),
-        queryOne<{ paid: string; pending: string }>(
-          `SELECT
-             SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END) AS "paid",
-             SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END) AS "pending"
-           FROM invoices`,
-        ),
-      ]);
-
+      const result = await this.db.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: keys.stats,
+        }),
+      );
+      const item = result.Item;
       return {
-        numberOfInvoices: Number(invoiceCount?.count ?? 0),
-        numberOfCustomers: Number(customerCount?.count ?? 0),
-        totalPaidInvoices: Number(invoiceStatus?.paid ?? 0),
-        totalPendingInvoices: Number(invoiceStatus?.pending ?? 0),
+        numberOfInvoices: (item?.totalInvoices as number) ?? 0,
+        numberOfCustomers: (item?.totalCustomers as number) ?? 0,
+        totalPaidInvoices: (item?.paidAmount as number) ?? 0,
+        totalPendingInvoices: (item?.pendingAmount as number) ?? 0,
       };
     } catch (error) {
       logger.error('Failed to fetch card data', error);
@@ -82,25 +93,62 @@ export class DashboardRepository {
     }
   }
 
-  async getFilteredInvoices(searchQuery: string, page: number, itemsPerPage = 6): Promise<InvoicesTableRow[]> {
-    const offset = (page - 1) * itemsPerPage;
-    const pattern = `%${searchQuery}%`;
-    try {
-      return await query<InvoicesTableRow>(
-        `SELECT invoices.id, invoices.amount, invoices.date, invoices.status,
-                customers.name, customers.email, customers.image_url
-         FROM invoices
-         JOIN customers ON invoices.customer_id = customers.id
-         WHERE
-           customers.name ILIKE $1 OR
-           customers.email ILIKE $1 OR
-           invoices.amount::text ILIKE $1 OR
-           invoices.date::text ILIKE $1 OR
-           invoices.status ILIKE $1
-         ORDER BY invoices.date DESC
-         LIMIT $2 OFFSET $3`,
-        [pattern, itemsPerPage, offset],
+  private async scanInvoiceMetadata(): Promise<Record<string, unknown>[]> {
+    const items: Record<string, unknown>[] = [];
+    let startKey: Record<string, unknown> | undefined;
+    do {
+      const result = await this.db.send(
+        new ScanCommand({
+          TableName: TABLE_NAME,
+          FilterExpression: 'entityType = :e',
+          ExpressionAttributeValues: { ':e': ENTITY.INVOICE },
+          ExclusiveStartKey: startKey,
+        }),
       );
+      items.push(...(result.Items ?? []));
+      startKey = result.LastEvaluatedKey;
+    } while (startKey);
+    return items;
+  }
+
+  private matchesInvoiceSearch(item: Record<string, unknown>, q: string): boolean {
+    if (!q.trim()) return true;
+    const needle = q.trim().toLowerCase();
+    const fields = [
+      String(item.customerName ?? ''),
+      String(item.customerEmail ?? ''),
+      String(item.status ?? ''),
+      String(item.amount ?? ''),
+      String(item.date ?? ''),
+    ];
+    return fields.some((f) => f.toLowerCase().includes(needle));
+  }
+
+  private rowFromMetadata(item: Record<string, unknown>): InvoicesTableRow {
+    return {
+      id: item.id as string,
+      customer_id: item.customer_id as string,
+      name: item.customerName as string,
+      email: item.customerEmail as string,
+      image_url: item.image_url as string,
+      date: item.date as string,
+      amount: item.amount as number,
+      status: item.status as string,
+    };
+  }
+
+  async getFilteredInvoices(
+    searchQuery: string,
+    page: number,
+    itemsPerPage = 6,
+  ): Promise<InvoicesTableRow[]> {
+    try {
+      const all = await this.scanInvoiceMetadata();
+      const filtered = all
+        .filter((item) => this.matchesInvoiceSearch(item, searchQuery))
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      const offset = (page - 1) * itemsPerPage;
+      return filtered.slice(offset, offset + itemsPerPage).map((item) => this.rowFromMetadata(item));
     } catch (error) {
       logger.error('Failed to fetch filtered invoices', error);
       throw new DatabaseError('Failed to fetch filtered invoices');
@@ -108,21 +156,10 @@ export class DashboardRepository {
   }
 
   async getInvoicesPageCount(searchQuery: string, itemsPerPage = 6): Promise<number> {
-    const pattern = `%${searchQuery}%`;
     try {
-      const result = await queryOne<{ count: string }>(
-        `SELECT COUNT(*)
-         FROM invoices
-         JOIN customers ON invoices.customer_id = customers.id
-         WHERE
-           customers.name ILIKE $1 OR
-           customers.email ILIKE $1 OR
-           invoices.amount::text ILIKE $1 OR
-           invoices.date::text ILIKE $1 OR
-           invoices.status ILIKE $1`,
-        [pattern],
-      );
-      return Math.ceil(Number(result?.count ?? 0) / itemsPerPage);
+      const all = await this.scanInvoiceMetadata();
+      const filtered = all.filter((item) => this.matchesInvoiceSearch(item, searchQuery));
+      return Math.ceil(filtered.length / itemsPerPage);
     } catch (error) {
       logger.error('Failed to fetch invoices page count', error);
       throw new DatabaseError('Failed to fetch invoices page count');
@@ -130,21 +167,39 @@ export class DashboardRepository {
   }
 
   async getFilteredCustomers(searchQuery: string): Promise<CustomerWithInvoices[]> {
-    const pattern = `%${searchQuery}%`;
     try {
-      return await query<CustomerWithInvoices>(
-        `SELECT
-           customers.id, customers.name, customers.email, customers.image_url,
-           COUNT(invoices.id) AS total_invoices,
-           SUM(CASE WHEN invoices.status = 'pending' THEN invoices.amount ELSE 0 END) AS total_pending,
-           SUM(CASE WHEN invoices.status = 'paid' THEN invoices.amount ELSE 0 END) AS total_paid
-         FROM customers
-         LEFT JOIN invoices ON customers.id = invoices.customer_id
-         WHERE customers.name ILIKE $1 OR customers.email ILIKE $1
-         GROUP BY customers.id, customers.name, customers.email, customers.image_url
-         ORDER BY customers.name ASC`,
-        [pattern],
-      );
+      const customersRepo = new CustomerRepository();
+      const invoiceRepo = new InvoiceRepository();
+      const all = await customersRepo.findAll();
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = q
+        ? all.filter(
+            (c) =>
+              c.name.toLowerCase().includes(q) ||
+              c.email.toLowerCase().includes(q),
+          )
+        : all;
+
+      const out: CustomerWithInvoices[] = [];
+      for (const c of filtered) {
+        const inv = await invoiceRepo.findByCustomerId(c.id);
+        let total_pending = 0;
+        let total_paid = 0;
+        for (const i of inv) {
+          if (i.status === 'pending') total_pending += i.amount;
+          if (i.status === 'paid') total_paid += i.amount;
+        }
+        out.push({
+          id: c.id,
+          name: c.name,
+          email: c.email,
+          image_url: c.image_url,
+          total_invoices: inv.length,
+          total_pending,
+          total_paid,
+        });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
     } catch (error) {
       logger.error('Failed to fetch filtered customers', error);
       throw new DatabaseError('Failed to fetch filtered customers');

@@ -1,7 +1,7 @@
 {
   "name": "dashboard-app",
   "version": "1.0.0",
-  "description": "A comprehensive AWS CDK + Next.js monorepo for deploying a Bedrock Agent with Knowledge Base and web interface",
+  "description": "Next.js Dashboard with AWS CDK and DynamoDB — Turborepo monorepo",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,7 +23,7 @@
     "web:dev": "pnpm --filter @dashboard-app/web dev",
     "web:build": "pnpm --filter @dashboard-app/web build",
     "deploy": "./scripts/deploy.sh",
-    "deploy:ecs": "./scripts/deploy-ecs.sh",
+    "deploy:apprunner": "./scripts/deploy-apprunner.sh",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {
@@ -45,15 +45,14 @@
   "packageManager": "pnpm@9.15.4",
   "keywords": [
     "aws",
-    "bedrock",
-    "ai",
-    "chatbot",
-    "knowledge-base",
+    "dynamodb",
+    "dashboard",
     "cdk",
     "nextjs",
     "monorepo",
     "turborepo",
-    "template"
+    "apprunner",
+    "lambda"
   ],
   "author": "Your Name",
   "license": "MIT"

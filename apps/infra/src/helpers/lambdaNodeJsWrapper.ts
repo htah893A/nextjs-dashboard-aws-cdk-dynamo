@@ -5,7 +5,6 @@ import * as cdk from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodeJs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as iam from 'aws-cdk-lib/aws-iam';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { lambdasDirPath, projectRootPath } from './appPaths';
 import { IServiceProps, IRouteMapping } from './IAppTypes';
 
@@ -17,23 +16,19 @@ export type ILambdaWrapperProps = {
   timeout?: number;
   memorySize?: number;
   layers?: lambda.ILayerVersion[];
-  vpc?: ec2.IVpc;
-  securityGroups?: ec2.ISecurityGroup[];
 };
 
 export const createNodeJsLambda = (
   scope: Construct,
   lambdaName: string,
-  { 
-    lambdaRelPath, 
-    handler, 
-    initialPolicy, 
+  {
+    lambdaRelPath,
+    handler,
+    initialPolicy,
     environment,
     timeout = 30,
     memorySize = 512,
     layers,
-    vpc,
-    securityGroups,
   }: ILambdaWrapperProps,
 ) => {
   const lambdaPath = path.join(lambdasDirPath, lambdaRelPath);
@@ -45,8 +40,7 @@ export const createNodeJsLambda = (
   const bundling: lambdaNodeJs.BundlingOptions = {
     minify: true,
     sourceMap: true,
-    externalModules: ['aws-sdk', '@aws-sdk/*', 'pg-native'],
-    nodeModules: ['pg'],
+    externalModules: ['aws-sdk', '@aws-sdk/*'],
   };
 
   return new lambdaNodeJs.NodejsFunction(scope, lambdaName, {
@@ -59,8 +53,6 @@ export const createNodeJsLambda = (
     timeout: cdk.Duration.seconds(timeout),
     memorySize,
     layers,
-    vpc,
-    securityGroups,
     depsLockFilePath: path.join(projectRootPath, 'pnpm-lock.yaml'),
     projectRoot: projectRootPath,
   });
@@ -72,11 +64,10 @@ export const setupServiceRoutes = (
   props: IServiceProps,
   routes: IRouteMapping[],
 ): lambdaNodeJs.NodejsFunction[] => {
-  const { restApi, dbSecretArn, securityGroup, vpc, commonLayer, proxyEndpoint } = props;
+  const { restApi, table, commonLayer } = props;
 
   const environment = {
-    DB_SECRET_ARN: dbSecretArn,
-    DB_HOST: proxyEndpoint,
+    TABLE_NAME: table.tableName,
     ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || 'http://localhost:3000',
     NODE_ENV: process.env.NODE_ENV || 'production',
   };
@@ -90,16 +81,9 @@ export const setupServiceRoutes = (
       initialPolicy: [],
       environment,
       layers,
-      vpc,
-      securityGroups: [securityGroup],
     });
 
-    fn.addToRolePolicy(
-      new cdk.aws_iam.PolicyStatement({
-        actions: ['secretsmanager:GetSecretValue'],
-        resources: [dbSecretArn],
-      }),
-    );
+    table.grantReadWriteData(fn);
 
     restApi.addLambdaMethod({ resource, httpMethod, lambda: fn });
 

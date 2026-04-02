@@ -1,6 +1,6 @@
 # Project Documentation
 
-Complete technical documentation for the Next.js Dashboard application — how the AWS CDK backend and infrastructure integrates with the Next.js frontend on ECS/Fargate.
+Complete technical documentation for the Next.js Dashboard application — how the AWS CDK backend and infrastructure integrates with the Next.js frontend on App Runner.
 
 ## Table of Contents
 
@@ -18,28 +18,28 @@ Complete technical documentation for the Next.js Dashboard application — how t
 
 ## System Overview
 
-The application is a full-stack dashboard built as a **Turborepo monorepo**. The Next.js frontend runs on **ECS Fargate** behind an ALB with HTTPS. It communicates with the backend via two paths:
+The application is a full-stack dashboard built as a **Turborepo monorepo**. The Next.js frontend runs on **AWS App Runner** with built-in TLS and auto-scaling. It communicates with the backend via two paths:
 
 - **Reads** — Next.js Server Components invoke Lambda functions **directly** via the AWS SDK (bypasses API Gateway for lower latency)
 - **Mutations** — Server Actions call **API Gateway** endpoints (rate-limited, Cognito-authorized)
 
-Both paths hit the same Lambda functions, which connect to **Aurora Serverless v2 PostgreSQL** through **RDS Proxy**.
+Both paths hit the same Lambda functions, which use the **AWS SDK v3 DynamoDB Document Client** to read/write a single DynamoDB table.
 
 ```
 Browser
   │
   ▼
-ECS Fargate (Next.js 15 — App Router)
+App Runner (Next.js 15 — App Router)
   │
   ├── Server Components (reads)
   │     │
   │     ▼ AWS SDK — lambda:InvokeFunction
-  │   Lambda Functions ──▶ RDS Proxy ──▶ Aurora PostgreSQL
+  │   Lambda Functions ──▶ DynamoDB
   │
   └── Server Actions (mutations)
         │
         ▼ HTTPS + Cognito ID Token
-      API Gateway ──▶ Lambda Functions ──▶ RDS Proxy ──▶ Aurora PostgreSQL
+      API Gateway ──▶ Lambda Functions ──▶ DynamoDB
 ```
 
 ---
@@ -52,7 +52,7 @@ ECS Fargate (Next.js 15 — App Router)
 │   │   ├── bin/app.js            # Compiled CDK entry point
 │   │   ├── src/
 │   │   │   ├── app.ts            # Stack definitions and wiring
-│   │   │   ├── stacks/           # CDK stacks (Network, DB, API, Cognito, ECS)
+│   │   │   ├── stacks/           # CDK stacks (Network, DB, API, Cognito, AppRunner)
 │   │   │   ├── constructs/       # Reusable CDK constructs (services)
 │   │   │   ├── helpers/          # Lambda wrapper, config, paths
 │   │   │   └── utils/            # Constants (SSM prefix)
@@ -73,7 +73,8 @@ ECS Fargate (Next.js 15 — App Router)
 │       ├── Dockerfile            # Multi-stage production build
 │       └── next.config.ts        # standalone output mode
 ├── packages/
-│   ├── types/                    # Shared TypeScript types (Invoice, Customer, Revenue)
+│   ├── types/                    # Shared TypeScript types + DynamoDB key helpers
+│   ├── core/                     # DynamoDB Document Client + repositories
 │   ├── lambdas/                  # Lambda function implementations
 │   │   ├── customers/            # CRUD handlers
 │   │   ├── invoices/             # CRUD handlers
@@ -81,10 +82,10 @@ ECS Fargate (Next.js 15 — App Router)
 │   │   ├── dashboard/            # Aggregation queries
 │   │   ├── users/                # User handlers
 │   │   ├── seed/                 # Database seeding
-│   │   └── layers/common/        # Shared Lambda layer (pg, utilities)
+│   │   └── layers/common/        # Shared Lambda layer
 │   └── config-ts/                # Shared TypeScript configs
 ├── scripts/
-│   └── deploy-ecs.sh             # One-command ECS deployment
+│   └── deploy-apprunner.sh       # One-command App Runner deployment
 ├── .dockerignore
 ├── turbo.json
 └── pnpm-workspace.yaml
@@ -98,7 +99,7 @@ ECS Fargate (Next.js 15 — App Router)
 
 Server Components in Next.js call Lambda functions directly using the AWS SDK. This bypasses API Gateway entirely for read operations, reducing latency and cost.
 
-**Flow:** `Server Component` → `data.ts` → `lambda-client.ts` → `AWS SDK InvokeCommand` → `Lambda` → `RDS Proxy` → `Aurora`
+**Flow:** `Server Component` → `data.ts` → `lambda-client.ts` → `AWS SDK InvokeCommand` → `Lambda` → `DynamoDB`
 
 ```typescript
 // apps/web/app/lib/data.ts
@@ -134,7 +135,7 @@ export async function lambdaInvoke<T>(functionName: string, options?) {
 
 Server Actions (form submissions) go through API Gateway, which provides rate limiting, request validation, and Cognito authorization.
 
-**Flow:** `Server Action` → `api-client.ts` → `HTTPS + ID Token` → `API Gateway` → `Cognito Authorizer` → `Lambda` → `RDS Proxy` → `Aurora`
+**Flow:** `Server Action` → `api-client.ts` → `HTTPS + ID Token` → `API Gateway` → `Cognito Authorizer` → `Lambda` → `DynamoDB`
 
 ```typescript
 // apps/web/app/lib/actions/invoices.ts
@@ -217,9 +218,9 @@ The `output: 'standalone'` config in `next.config.ts` produces a self-contained 
 All Lambda functions are in `packages/lambdas/` and bundled with esbuild via `aws-cdk-lib/aws-lambda-nodejs`. They share:
 
 - **Runtime:** Node.js 20.x
-- **Common Layer:** `pg` (PostgreSQL client) and shared utilities
-- **VPC:** Deployed in private subnets with access to RDS Proxy
-- **Secrets:** Database credentials from Secrets Manager
+- **Common Layer:** Shared utilities
+- **Database:** DynamoDB via AWS SDK v3 Document Client (no VPC required)
+- **Environment:** `TABLE_NAME` pointing to the DynamoDB table
 
 | Service | Lambda Functions | API Gateway Routes |
 |---------|-----------------|-------------------|
@@ -235,23 +236,25 @@ All Lambda functions are in `packages/lambdas/` and bundled with esbuild via `aw
 Each service is a CDK construct in `apps/infra/src/constructs/` that:
 1. Creates API Gateway resources (routes)
 2. Creates Lambda functions with the `setupServiceRoutes` helper
-3. Grants Secrets Manager access for database credentials
+3. Grants `table.grantReadWriteData(fn)` for DynamoDB access
 4. Attaches Cognito authorizer to API Gateway methods
 
 ### Database
 
-- **Aurora Serverless v2** (PostgreSQL 16.6) — scales 0.5→4 ACU
-- **RDS Proxy** — connection pooling, TLS required, 90% max connections
-- **Writer + Reader** instances with Performance Insights
-- **Isolated subnets** — no internet access
-- Credentials auto-generated and stored in **Secrets Manager**
+- **DynamoDB** single-table design with composite keys (`PK`/`SK`)
+- **On-demand** billing (PAY_PER_REQUEST)
+- **3 GSIs** for status queries, latest invoices, and email lookups
+- **Point-in-time recovery** enabled
+- **TransactWrite** for multi-item consistency (invoices, stats counters)
+
+See [PROJECT_DOCUMENTATION_DYNAMO.md](./PROJECT_DOCUMENTATION_DYNAMO.md) for full table design, key patterns, and access patterns.
 
 ---
 
 ## Authentication Flow
 
 ```
-Browser                    ECS (Next.js)              Cognito              Lambda
+Browser                    App Runner (Next.js)       Cognito              Lambda
   │                            │                        │                    │
   ├── GET /dashboard ─────────▶│                        │                    │
   │                            ├── middleware checks ───▶│                    │
@@ -285,20 +288,19 @@ Browser                    ECS (Next.js)              Cognito              Lambd
 - **JWT Callbacks** — Stores `id_token` and `refresh_token` in the session
 - **Token Refresh** — Automatically refreshes expired tokens via Cognito's `/oauth2/token` endpoint
 - **Middleware** (`middleware.ts`) — Protects `/dashboard/*` routes
-- **trustHost: true** — Required behind ALB so NextAuth trusts forwarded headers
+- **trustHost: true** — Required so NextAuth trusts forwarded headers
 
 ---
 
 ## Infrastructure Stacks
 
 ### 1. SharedResourcesStack
-- Lambda common layer (pg, shared utilities)
-- IAM policies for Secrets Manager and SSM access
+- Lambda common layer (shared utilities)
 - SSM parameter prefix (`/DashboardApp`)
 
 ### 2. NetworkStack
-- VPC with 2 AZs: public, private (with NAT), and isolated subnets
-- Security groups: API, Database, Lambda, ECS
+- VPC with 2 AZs: public and private (with NAT) subnets
+- Security groups: API
 - NAT Gateway for private subnet internet access
 - VPC Flow Logs to CloudWatch
 
@@ -310,35 +312,32 @@ Browser                    ECS (Next.js)              Cognito              Lambd
 - Cognito Domain (`dashboard-app-{account_id}`)
 
 ### 4. DatabaseStack
-- Aurora Serverless v2 cluster (PostgreSQL 16.6)
-- Writer + Reader instances in isolated subnets
-- RDS Proxy in private subnets (TLS, connection pooling)
-- Auto-generated credentials in Secrets Manager
-- 7-day backup retention, deletion protection, encryption at rest
+- DynamoDB table (`dashboard`) with on-demand billing
+- 3 Global Secondary Indexes (GSI1–GSI3)
+- Point-in-time recovery enabled
+- SSM parameter for table name
 
 ### 5. ApiStack
 - REST API Gateway with Cognito authorizer
 - Lambda functions for all CRUD operations
 - Usage plan: 100 req/s, 200 burst, 10K/day quota
 - CloudWatch logging with access logs
-- SSM parameters for all Lambda function names (consumed by ECS)
+- SSM parameters for all Lambda function names (consumed by App Runner)
 
-### 6. EcsStack
+### 6. AppRunnerStack
 - ECR repository with lifecycle rules (keep 5 images)
-- ECS Cluster with Container Insights
-- Fargate task definition (512 CPU, 1024 MB)
-- Fargate service (2 tasks, auto-scale 2→6)
-- ALB with HTTPS (ACM certificate) and HTTP→HTTPS redirect
-- Route 53 alias record
+- App Runner service with auto-deploy from ECR
+- Auto-scaling (1-6 instances, 100 max concurrency)
+- Built-in TLS (no ACM certificate needed)
 - Secrets Manager integration (AUTH_SECRET, COGNITO_CLIENT_SECRET)
-- IAM task role with `lambda:InvokeFunction` for read Lambdas
-- Sticky sessions for NextAuth, circuit breaker with rollback
+- IAM instance role with `lambda:InvokeFunction` for read Lambdas
+- Health check on `/login`
 
 ---
 
 ## Environment Variables
 
-### ECS Container (set by CDK)
+### App Runner Container (set by CDK)
 
 | Variable | Source | Purpose |
 |----------|--------|---------|
@@ -364,8 +363,7 @@ Browser                    ECS (Next.js)              Cognito              Lambd
 
 | Variable | Purpose |
 |----------|---------|
-| `DB_SECRET_ARN` | Secrets Manager ARN for database credentials |
-| `DB_HOST` | RDS Proxy endpoint |
+| `TABLE_NAME` | DynamoDB table name |
 | `ALLOWED_ORIGINS` | CORS allowed origins |
 | `NODE_ENV` | `production` |
 
@@ -381,6 +379,15 @@ Shared TypeScript types used by both frontend and Lambda functions:
 - `Invoice`, `InvoiceForm`, `InvoicesTable`, `LatestInvoiceRaw`
 - `Customer`, `CustomerField`, `CustomersTableType`
 - `User`
+- DynamoDB key helpers (`keys`, `gsiKeys`, `ENTITY`, `normalizeEmail`)
+
+### @dashboard-app/core
+
+DynamoDB Document Client and repository implementations:
+
+- `getDocumentClient()` — Singleton DynamoDB Document Client
+- `CustomerRepository`, `InvoiceRepository`, `RevenueRepository`, `UserRepository`, `DashboardRepository`
+- Exception classes and gateway response helpers
 
 ### @dashboard-app/config-ts
 
@@ -389,9 +396,9 @@ Shared TypeScript configuration files (`base.json`, `nextjs.json`, `react.json`)
 ### packages/lambdas
 
 Lambda function implementations organized by domain. Each handler:
-1. Reads database credentials from Secrets Manager (cached)
-2. Connects to Aurora via RDS Proxy using `pg`
-3. Executes SQL queries
+1. Reads `TABLE_NAME` from environment
+2. Uses the DynamoDB Document Client from `@dashboard-app/core`
+3. Executes DynamoDB operations (Get, Query, Scan, TransactWrite)
 4. Returns `APIGatewayProxyResult` format (statusCode + JSON body)
 
 The same handler format works for both API Gateway requests and direct Lambda invocations from the Next.js frontend.

@@ -12,7 +12,6 @@
     "test": "echo 'Lambda layer - no tests'"
   },
   "dependencies": {
-    "@aws-crypto/sha256-js": "^4.0.0",
-    "pg": "^8.11.3"
+    "@aws-crypto/sha256-js": "^4.0.0"
   }
 }
